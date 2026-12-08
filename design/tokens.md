@@ -63,7 +63,7 @@ Radius: segments 6, controls 8, thumbnails 10, cards and windows 12, panels and 
 
 Files in `app-icon/`:
 
-- `kappe-app-icon.svg`: 1024 macOS icon, body 824 inset 100, radius 185, near-black body, glow symbol optically centred.
-- `kappe-app-icon-1024.png`: rendered from the SVG.
+- `kappe-app-icon.svg`: 1024 macOS icon, body 824 inset 100, radius 185, near-black body, glow symbol at 680 (scale 3.4) with the centre of its ring at the centre of the body; the dot is ignored for positioning.
+- `kappe-app-icon-1024.png`: rendered from the SVG with `app/scripts/make-app-icon.swift`, which also renders every size of the app's AppIcon set.
 - `kappe-symbol-glow.svg`, `kappe-symbol-ink.svg`, `kappe-symbol-white.svg`: the ring and dot.
 - `kappe-menubar-template.svg`: single-colour menu bar template, 18 pt.

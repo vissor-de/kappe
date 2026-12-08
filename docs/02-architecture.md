@@ -46,7 +46,7 @@ kappe/
   App/                       app target: entry point, menu bar, windows, settings, onboarding
   Packages/
     KappeCore/               models, paths, settings, file store, index (GRDB), cleanup
-    KappeCapture/            ScreenCaptureKit wrapper, overlay, snapping, magnifier, scrolling capture
+    KappeCapture/            ScreenCaptureKit wrapper, overlay, snapping, scrolling capture
     KappeVision/             text recognition, secret detection for redaction, image registration
     KappeEditor/             annotation model, canvas, renderer, export
     KappeShelf/              Shelf panel, drag source, quick actions
@@ -135,9 +135,9 @@ Target: from mouse release to clipboard in under 150ms for a typical Retina regi
 - **Windows:** `SCShareableContent` window list, filtered to on-screen, non-Kappe windows, ordered by layer.
 - **UI elements:** Accessibility API (`AXUIElementCopyElementAtPosition`, then walk up to a reasonable container and read `kAXFrameAttribute`). Needs Accessibility permission; without it, element snapping is simply unavailable and everything else works.
 
-### Magnifier
+### Colour picker loupe
 
-Drawn from the frozen frame, so it is exact. Shows a zoomed pixel grid, cursor position in points, selection size in pixels, and the colour under the cursor.
+Only the colour picker shows a loupe; region capture has none. It is drawn from the frozen frame, so it is exact, and shows a zoomed pixel grid, the cursor position and the colour under the cursor.
 
 ### Scrolling capture
 
@@ -421,7 +421,7 @@ What changed in step 2:
 What changed in step 3:
 
 - Overlay windows are made ahead of time, one per display (`OverlayWindowPool`), and rebuilt when the displays change. A capture only gives each window its new frozen frame, resets it and orders it in; after the capture the windows are hidden, not closed, and let go of their frames. The windows are made deferred, so they hold no window-server surfaces until first shown, and a minute after the last capture they are swapped for fresh deferred ones: idle memory stays at 25 MB (the pre-made windows had cost about 50 MB).
-- The frames of all displays are still taken in parallel, but each display's overlay shows as soon as its own frame arrives (`DisplayCapturer.frames`). While the frames are taken, the hidden windows go on screen fully transparent and click-through, so the window server's work of showing them (20–25 ms) overlaps the capture. The magnifier's copy of the frame's pixels is read in the background and the magnifier follows a moment after the frame. A display ScreenCaptureKit does not list (asleep, just reconnected) is left out instead of failing the whole capture.
+- The frames of all displays are still taken in parallel, but each display's overlay shows as soon as its own frame arrives (`DisplayCapturer.frames`). While the frames are taken, the hidden windows go on screen fully transparent and click-through, so the window server's work of showing them (20–25 ms) overlaps the capture. The colour picker loupe's copy of the frame's pixels is read in the background and the loupe follows a moment after the frame. A display ScreenCaptureKit does not list (asleep, just reconnected) is left out instead of failing the whole capture.
 - Tried and dropped: showing the capture's GPU surface directly (no copy, but its colours come back in Rec. 709 rather than the display's profile, which would change saved captures) and preparing Core Animation's copy of the frame in the background (no gain).
 - Library grid: AppKit `NSCollectionView` with reused tiles instead of SwiftUI's lazy grid (same tokens and the same interaction layer: selection, keyboard, drag-out, context menu, day headers). With thumbnails already decoded off the main thread at tile size, the SwiftUI grid still missed a frame in 10–15 % of fast-scroll frames: making each tile anew was the cost. Banners (permission, folder problems) sit above the grid instead of scrolling with it.
 - Thumbnails are decoded with ImageIO at the tile's exact pixel size (`ThumbnailCache.thumbnail(id:source:covering:)`, `kCGImageSourceThumbnailMaxPixelSize`, `kCGImageSourceShouldCacheImmediately`) on background tasks. The rows two screens above and below the visible ones are loaded ahead, and loads for rows that scroll far away are cancelled. Memory keeps the visible and loaded-ahead rows only: (2 × 10 + 8) rows × columns, at least 60 thumbnails.

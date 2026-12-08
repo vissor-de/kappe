@@ -10,7 +10,7 @@ Design comes before any UI code. Visar leads the design; brand, icon, typeface a
 
 1. **App icon:** designed by Visar, final files in `design/app-icon/`.
 2. **Foundation:** design tokens (colour, type, spacing, radius), light and dark, in `design/tokens.json` and `design/tokens.md`, plus the base components (buttons, fields, list rows, panels, the Shelf tile).
-3. **Screens:** every surface in light and dark: capture overlay, magnifier, Shelf, Library, editor, precision tools, pin, settings, onboarding. Sources in `design/source/`, exports in `design/screens/`.
+3. **Screens:** every surface in light and dark: capture overlay, Shelf, Library, editor, precision tools, pin, settings, onboarding. Sources in `design/source/`, exports in `design/screens/`.
 
 The Phase 0 spikes need no UI, so they can run while design is in progress.
 
@@ -91,7 +91,7 @@ Done 2026-12-07.
 
 ## Phase 8: Precision tools
 
-- [x] Magnifier with colour readout in the capture overlay.
+- [x] Colour picker loupe with colour readout in the capture overlay.
 - [x] Colour picker tool with format options.
 - [x] Measure between points and between elements.
 - [x] Pin with opacity and click-through.

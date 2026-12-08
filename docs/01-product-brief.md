@@ -40,7 +40,7 @@ Everyone who takes a lot of screenshots: designers, engineers, IT and support pe
 
 Triggered by shortcut or the menu bar icon.
 
-- **Region:** drag a rectangle. A magnifier follows the cursor with pixel coordinates and the colour under the cursor (HEX, RGB). Arrow keys nudge the selection by 1px, Shift plus arrow by 10px. Width and height shown live.
+- **Region:** drag a rectangle. Arrow keys nudge the selection by 1px, Shift plus arrow by 10px. Width and height shown live.
 - **Snap to window:** hover a window, it highlights, click to capture it. Optional clean background and padding around the window, or a transparent background with the window's real corners.
 - **Snap to UI element:** hold a modifier while hovering to snap to buttons, panels, sidebars and other elements of the app under the cursor.
 - **Full screen:** current display, or all displays.
