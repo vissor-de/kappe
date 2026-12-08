@@ -275,6 +275,27 @@ input { font-family: inherit; }
 .specs dt { color: var(--muted); }
 .specs dd { margin: 0; color: var(--ink); font-weight: 500; text-align: right; }
 
+/* ---------- FAQ, Open source ---------- */
+.rows-faq > div { grid-template-columns: 400px minmax(0, 1fr); }
+.rows-note-lg { padding-top: 32px; font-size: 17px; line-height: 27px; }
+.inline-link { color: var(--ink); font-weight: 500; }
+.rows-links dt a:hover { color: var(--muted); }
+.actions-start { justify-content: flex-start; }
+
+/* ---------- Changelog ---------- */
+.releases { display: flex; flex-direction: column; }
+.release { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 48px; padding: 40px 0; border-top: 1px solid var(--line); }
+.release-head { display: flex; flex-direction: column; gap: 4px; }
+.release-title { margin: 0; font-size: clamp(20px, calc(20px + 4 * (100vw - 390px) / 1050), 24px); line-height: clamp(26px, calc(26px + 5 * (100vw - 390px) / 1050), 31px); font-weight: 600; letter-spacing: -0.015em; color: var(--ink); }
+.release-date { font-size: 15px; color: var(--muted); }
+.release-notes { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 17px; line-height: 26px; color: var(--muted); }
+.release-notes .release-lead { font-weight: 600; color: var(--ink); }
+.release-notes .release-group { margin-top: 12px; font-weight: 600; color: var(--ink); }
+.release-notes code { font-family: ui-monospace, Menlo, monospace; font-size: 0.88em; color: var(--ink); }
+@media (max-width: 767px) {
+  .rows-faq > div, .release { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+
 /* ---------- Privacy (home) ---------- */
 .files { box-sizing: border-box; width: 100%; display: flex; flex-direction: column; padding: 12px 28px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); }
 
