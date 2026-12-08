@@ -67,3 +67,6 @@ tmp/
 .idea/
 .claude/
 CLAUDE.local.md
+
+# Cloudflare wrangler cache
+.wrangler/
