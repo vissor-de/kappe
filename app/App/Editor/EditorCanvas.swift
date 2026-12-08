@@ -59,12 +59,15 @@ final class CenteringClipView: NSClipView {
 final class EditorScrollView: NSScrollView {
     let session: EditorSession
     let canvasView: EditorCanvasView
+    /// Cut out's size label and action bar, over the canvas at screen size.
+    private let cutoutOverlay: CutoutSelectionOverlay
     /// Fit follows window resizes until the user zooms.
     private(set) var fitting = true
 
     init(session: EditorSession) {
         self.session = session
         canvasView = EditorCanvasView(session: session)
+        cutoutOverlay = CutoutSelectionOverlay(session: session)
         super.init(frame: .zero)
         contentView = CenteringClipView()
         documentView = canvasView
@@ -81,6 +84,20 @@ final class EditorScrollView: NSScrollView {
         contentInsets = CanvasMetrics.insets
         NotificationCenter.default.addObserver(self, selector: #selector(didEndMagnify),
                                                name: NSScrollView.didEndLiveMagnifyNotification, object: self)
+        // Above the clip view and the scrollers; it follows scrolling and zooming (both change the clip
+        // view's bounds).
+        addSubview(cutoutOverlay)
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(clipBoundsChanged),
+                                               name: NSView.boundsDidChangeNotification, object: contentView)
+    }
+
+    @objc private func clipBoundsChanged() { updateCutoutOverlay() }
+
+    /// Places Cut out's size label and action bar for the current selection, zoom and scroll position.
+    func updateCutoutOverlay() {
+        if cutoutOverlay.frame != bounds { cutoutOverlay.frame = bounds }
+        cutoutOverlay.update(canvas: canvasView)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -89,6 +106,7 @@ final class EditorScrollView: NSScrollView {
         super.layout()
         if fitting, abs(magnification - fitMagnification) > 0.001 { zoomToFit() }
         reportDisplayWidth()
+        updateCutoutOverlay()
     }
 
     /// With the privacy banner above it, the image starts 28 pt below the banner (Editor-light.png)
@@ -226,12 +244,14 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             _ = session.cutout.detection
             _ = session.cutout.hovered
             _ = session.cutout.selected
+            _ = session.cutout.hintBarHeight
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
                 self.needsDisplay = true
                 self.syncSize()
                 self.syncTextField()
+                (self.enclosingScrollView as? EditorScrollView)?.updateCutoutOverlay()
                 self.observe()
             }
         }
@@ -499,11 +519,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 break
             }
         }
-        // Cut out: Return removes the background of the selection, Escape leaves the mode.
+        // Cut out: Return lifts the selection to its own layer, Escape leaves the mode.
         if isCuttingOut, flags.isEmpty {
             switch event.keyCode {
             case 36, 76:
-                if !session.cutout.selected.isEmpty { session.cutout.removeBackground() }
+                if !session.cutout.selected.isEmpty { session.cutout.liftToLayer() }
                 return
             case 53:
                 model.tool = .select
@@ -616,6 +636,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         menu.autoenablesItems = false
         let has = !cutout.selected.isEmpty
         let items = [
+            ClosureMenuItem("Lift to Layer") { cutout.liftToLayer() },
             ClosureMenuItem("Copy Cut-out") { cutout.copy() },
             ClosureMenuItem("Save as Capture") { session.saveCutout() },
             ClosureMenuItem("Remove Background") { cutout.removeBackground() },

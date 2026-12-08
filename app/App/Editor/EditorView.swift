@@ -71,7 +71,7 @@ private struct EditorCanvasColumn: View {
             EditorCanvasRepresentable(session: session)
                 .overlay(alignment: .bottom) {
                     if session.model.tool == .cutout, case .found = session.cutout.detection {
-                        CutoutHintBar()
+                        CutoutHintBar(cutout: session.cutout)
                             .padding(.horizontal, EditorLayoutMetrics.canvasMargin)
                             .padding(.bottom, EditorLayoutMetrics.canvasBarBottom)
                             .transition(.opacity)
@@ -161,6 +161,8 @@ private struct HeaderIconButton: View {
 /// Editor header buttons: 32 pt high, 14 pt sides, 13 pt medium (Editor-light.png).
 struct EditorSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    /// Fills the width it is given (the inspector's stacked buttons); the label still never truncates.
+    var fullWidth = false
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         configuration.label
@@ -169,6 +171,7 @@ struct EditorSecondaryButtonStyle: ButtonStyle {
             .font(.custom("Geist-Medium", fixedSize: 13))
             .foregroundStyle(isEnabled ? Theme.ink : Theme.ink3)
             .padding(.horizontal, 14)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(height: 32)
             .background(shape.fill(configuration.isPressed ? Theme.s2 : Theme.s1))
             .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
@@ -178,6 +181,8 @@ struct EditorSecondaryButtonStyle: ButtonStyle {
 
 struct EditorPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    /// Fills the width it is given (the inspector's stacked buttons); the label still never truncates.
+    var fullWidth = false
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         configuration.label
@@ -186,6 +191,7 @@ struct EditorPrimaryButtonStyle: ButtonStyle {
             .font(.custom("Geist-Medium", fixedSize: 13))
             .foregroundStyle(Theme.accInk)
             .padding(.horizontal, 14)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
             .frame(height: 32)
             .background(shape.fill(Theme.acc).opacity(configuration.isPressed ? 0.85 : 1))
             .opacity(isEnabled ? 1 : 0.4)

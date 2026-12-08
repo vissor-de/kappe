@@ -10,10 +10,10 @@ import OSLog
 import SwiftUI
 
 // Cut out in the editor.
-// Reference: design/screens/Editor-cutout-light.png, Editor-cutout-dark.png (project/Editor-cutout-light.dc.html).
+// Reference: design/screens/Cutout-select-light.png, Cutout-select-dark.png (design/source/Cutout-select-*.html).
 // Vision's foreground instance masks (macOS 14), independent of FoundationModels.
 
-/// Values from Editor-cutout-light.dc.html, in screen points.
+/// Values from Cutout-select-light.html, in screen points.
 enum CutoutMetrics {
     /// rgba(0,0,0,.45) over the image.
     static let dim = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)
@@ -21,15 +21,36 @@ enum CutoutMetrics {
     static let outline: CGFloat = 2
     static let outlineOffset: CGFloat = 3
     static let outlineRadius: CGFloat = 6
-    /// "Card, 336 × 152": 12 pt below the element, 11 pt medium #F7F4F2 on #2C2C2E, 4 × 8 pt padding, 6 pt corners.
-    static let labelGap: CGFloat = 12
+    /// "Subject, 300 × 488": 11 pt medium #F7F4F2 on #2C2C2E, 8 pt sides, 22 pt high, 6 pt corners
+    /// (where it goes: CutoutBarLayout).
     static let labelFont: CGFloat = 11
-    static let labelPadding = CGSize(width: 8, height: 4)
+    static let labelPadding: CGFloat = 8
+    static let labelHeight: CGFloat = 22
     static let labelRadius: CGFloat = 6
-    /// Inspector preview: 150 pt high, 12 pt corners, 8 pt checks of #E6E6E6 on #FFFFFF.
-    static let previewHeight: CGFloat = 150
+    /// The label and the action bar, in both appearances.
+    static let chipFill = Color(red: 0x2C / 255, green: 0x2C / 255, blue: 0x2E / 255)
+    static let chipInk = Color(red: 0xF7 / 255, green: 0xF4 / 255, blue: 0xF2 / 255)
+    /// Action bar: 4 pt padding, 2 pt gap, 11 pt corners. Buttons 32 pt high, 10 pt sides, 7 pt corners,
+    /// 12 pt medium, 15 pt icon 6 pt before the title; the primary one #F7F4F2 with #0B0B0B ink.
+    /// The divider: 1 × 18 pt, 18 % white, 4 pt each side.
+    static let barPadding: CGFloat = 4
+    static let barGap: CGFloat = 2
+    static let barRadius: CGFloat = 11
+    static let buttonHeight: CGFloat = 32
+    static let buttonPadding: CGFloat = 10
+    static let buttonRadius: CGFloat = 7
+    static let buttonFont: CGFloat = 12
+    static let buttonIcon: CGFloat = 15
+    static let buttonIconGap: CGFloat = 6
+    static let primaryInk = Color(red: 0x0B / 255, green: 0x0B / 255, blue: 0x0B / 255)
+    static let dividerHeight: CGFloat = 18
+    static let dividerMargin: CGFloat = 4
+    /// Inspector preview: 170 pt high (less only when the editor is too short for it), 12 pt corners,
+    /// 8 pt checks of #E6E6E6 on #FFFFFF.
+    static let previewHeight: CGFloat = 170
+    static let previewMinHeight: CGFloat = 96
     static let previewRadius: CGFloat = 12
-    static let previewInset: CGFloat = 16
+    static let previewInset: CGFloat = 15
     static let check: CGFloat = 8
     static let checkDark = Color(red: 0xE6 / 255, green: 0xE6 / 255, blue: 0xE6 / 255)
 }
@@ -62,10 +83,11 @@ final class CutoutSession {
     private(set) var detection: CutoutDetection = .detecting
     private(set) var hovered: Int?
     private(set) var selected: [Int] = []
-    var transparent = true { didSet { updatePreview() } }
-    var keepPadding = false { didSet { updatePreview() } }
-    /// The cut-out of the selection with the toggles applied, for the inspector.
+    /// The cut-out of the selection, for the inspector.
     private(set) var preview: CGImage?
+    /// The height of the hint bar along the canvas's bottom while it shows (0 otherwise), so the action bar
+    /// stays clear of it.
+    var hintBarHeight: CGFloat = 0
 
     @ObservationIgnored private var instances: ForegroundInstances?
     @ObservationIgnored private(set) var subjects: [Int: Subject] = [:]
@@ -209,14 +231,17 @@ final class CutoutSession {
         return "\(name), \(b.width) × \(b.height)"
     }
 
-    /// Keep edge padding: 16 points in the original's pixels.
-    private var padding: Int {
-        keepPadding ? Int((Double(CutoutMath.edgePadding) * max(1, model.document.scale)).rounded()) : 0
+    /// The selection's bounds in image points.
+    var selectionRect: CGRect? {
+        guard let b = selectionBounds else { return nil }
+        let px = CGFloat(max(1, model.document.scale))
+        return CGRect(x: CGFloat(b.x) / px, y: CGFloat(b.y) / px, width: CGFloat(b.width) / px, height: CGFloat(b.height) / px)
     }
 
+    /// Copy and Save: always a transparent PNG cropped to the subject, no padding.
     func render() -> CGImage? {
         guard let mask = selectionMask else { return nil }
-        return CutoutMath.image(original: original, mask: mask, transparent: transparent, padding: padding)
+        return CutoutMath.image(original: original, mask: mask)
     }
 
     private func updatePreview() {
@@ -225,11 +250,11 @@ final class CutoutSession {
             preview = nil
             return
         }
-        let frozen = FrozenImage(original), transparent = transparent, padding = padding
+        let frozen = FrozenImage(original)
         let sendable = SendableMask(mask: mask)
         previewTask = Task {
             let image = await Task.detached(priority: .userInitiated) {
-                CutoutMath.image(original: frozen.image, mask: sendable.mask, transparent: transparent, padding: padding).map(FrozenImage.init)
+                CutoutMath.image(original: frozen.image, mask: sendable.mask).map(FrozenImage.init)
             }.value
             guard !Task.isCancelled else { return }
             preview = image?.image
@@ -283,14 +308,24 @@ final class CutoutSession {
         }
     }
 
-    /// Remove background: the selection is lifted to its own layer on background None (one undo step), back to Select.
+    /// Lift to layer (Return): the selection becomes its own layer over the screenshot as it is (one undo
+    /// step), then Select. Selecting the subject layer there comes with the Select side of the feature.
+    func liftToLayer() {
+        lift(background: .original, action: "Lift to layer")
+    }
+
+    /// Remove background: the same on background None (transparent), then Select.
     func removeBackground() {
+        lift(background: .colour(nil), action: "Remove background")
+    }
+
+    private func lift(background: LiftBackground, action: String) {
         guard let mask = selectionMask, let cutout = CutoutMask(fullMask: mask) else {
-            Self.log.notice("Cut out: Remove background without a subject selected")
+            Self.log.notice("Cut out: \(action, privacy: .public) without a subject selected")
             CaptureToast.shared.info("Nothing to cut out", detail: "Click a subject first.")
             return
         }
-        model.setLift(SubjectLift(mask: cutout, background: .colour(nil)))
+        model.setLift(SubjectLift(mask: cutout, background: background))
         model.tool = .select
     }
 }
@@ -307,8 +342,9 @@ private struct SendableFound: @unchecked Sendable {
 // MARK: - Canvas drawing
 
 /// Cut out mode on the canvas: the whole original dimmed, the hovered and selected subjects undimmed, the
-/// selection outlined with its size below. The context is the canvas view's (flipped, image points, the
-/// whole image from 0, 0); `s` is points per screen point.
+/// selection outlined. Its size label and action bar are views over the canvas (CutoutSelectionOverlay).
+/// The context is the canvas view's (flipped, image points, the whole image from 0, 0); `s` is points per
+/// screen point.
 @MainActor
 enum CutoutCanvas {
     static func draw(_ cutout: CutoutSession, original: CGImage, imageSize: CGSize, pixelScale: CGFloat, scale s: CGFloat,
@@ -338,37 +374,22 @@ enum CutoutCanvas {
             ctx.addPath(CGPath(roundedRect: ring, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.strokePath()
         }
-        if let label = cutout.label, let bounds = cutout.selectionBounds {
-            drawLabel(label, below: points(bounds, pixelScale), imageSize: imageSize, scale: s)
-        }
     }
 
     private static func points(_ r: PixelRect, _ px: CGFloat) -> CGRect {
         CGRect(x: CGFloat(r.x) / px, y: CGFloat(r.y) / px, width: CGFloat(r.width) / px, height: CGFloat(r.height) / px)
-    }
-
-    private static func drawLabel(_ string: String, below r: CGRect, imageSize: CGSize, scale s: CGFloat) {
-        let font = NSFont(name: "Geist-Medium", size: CutoutMetrics.labelFont * s) ?? .systemFont(ofSize: CutoutMetrics.labelFont * s, weight: .medium)
-        let text = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: RedactionMetrics.hiddenInk])
-        let size = text.size(), pad = CutoutMetrics.labelPadding
-        let chipSize = CGSize(width: size.width + pad.width * 2 * s, height: size.height + pad.height * 2 * s)
-        var y = r.maxY + CutoutMetrics.labelGap * s
-        // Below the image: above the element instead.
-        if y + chipSize.height > imageSize.height { y = max(0, r.minY - CutoutMetrics.labelGap * s - chipSize.height) }
-        let x = min(max(0, r.minX), max(0, imageSize.width - chipSize.width))
-        let chip = CGRect(origin: CGPoint(x: x, y: y), size: chipSize)
-        RedactionMetrics.hiddenFill.setFill()
-        NSBezierPath(roundedRect: chip, xRadius: CutoutMetrics.labelRadius * s, yRadius: CutoutMetrics.labelRadius * s).fill()
-        text.draw(at: CGPoint(x: chip.minX + pad.width * s, y: chip.midY - size.height / 2))
     }
 }
 
 // MARK: - Hint bar
 
 /// The capture overlay's hint bar (Tool-measure.png's style) at the bottom of the canvas while Cut out has
-/// objects: "Hover an object  Click select  ⇧ click add  Return remove background  Esc done". On a canvas too
+/// objects: "Hover an object  Click select  ⇧ click add  Return lift to layer  Esc done". On a canvas too
 /// narrow for one row (the editor near its minimum width) the same items take two rows. It takes no clicks.
+/// It reports its height, so the action bar keeps clear of it.
 struct CutoutHintBar: View {
+    let cutout: CutoutSession
+
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HintBar(items: HintBarMetrics.cutoutItems)
@@ -376,13 +397,16 @@ struct CutoutHintBar: View {
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .combine)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cutout.hintBarHeight = $0 }
+        .onDisappear { cutout.hintBarHeight = 0 }
     }
 }
 
 // MARK: - Inspector
 
-/// Editor-cutout-light.png: "Cut out" with the Apple Intelligence label, the hint, the preview on a
-/// checkerboard, two switches, then Save as capture and Copy cut-out at the bottom.
+/// Cutout-select-light.png: "Cut out" with the Apple Intelligence label, the hint, the preview on a
+/// checkerboard, "Lift to layer" with what it does, then Lift to layer, Copy cut-out and Save as capture
+/// stacked at the bottom. In an editor too short for all of it, the preview gives up height first.
 struct CutoutInspector: View {
     let session: EditorSession
     @Bindable var cutout: CutoutSession
@@ -397,24 +421,35 @@ struct CutoutInspector: View {
                 Spacer(minLength: 8)
                 AppleIntelligenceLabel()
             }
-            Text("Click any element in the screenshot. Shift-click to add more.")
-                .font(.custom("Geist-Regular", fixedSize: 12))
-                .lineSpacing(Theme.lineSpacing(17, size: 12))
-                .foregroundStyle(Theme.ink2)
-                .fixedSize(horizontal: false, vertical: true)
+            note("Click a subject in the screenshot. Shift-click to add more.")
             preview
-            row("Transparent background", isOn: $cutout.transparent)
-            row("Keep edge padding", isOn: $cutout.keepPadding)
-            HStack(spacing: 8) {
-                Button("Save as capture") { session.saveCutout() }
-                    .buttonStyle(EditorSecondaryButtonStyle())
+                .layoutPriority(1)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Lift to layer")
+                    .font(.custom("Geist-Medium", fixedSize: 13))
+                    .foregroundStyle(Theme.ink)
+                note("The subject gets its own layer. Move it, put text behind it, or change the background.")
+            }
+            VStack(spacing: 8) {
+                Button { cutout.liftToLayer() } label: { IconLabel(title: "Lift to layer", icon: "stack-2") }
+                    .buttonStyle(EditorPrimaryButtonStyle(fullWidth: true))
+                    .help("Lift to layer (Return)")
                 Button { cutout.copy() } label: { IconLabel(title: "Copy cut-out", icon: "copy") }
-                    .buttonStyle(EditorPrimaryButtonStyle())
-                    .help("Copy cut-out. Return removes the background in this capture instead.")
+                    .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
+                Button { session.saveCutout() } label: { IconLabel(title: "Save as capture", icon: "download") }
+                    .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
             }
             .disabled(cutout.selected.isEmpty)
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.custom("Geist-Regular", fixedSize: 12))
+            .lineSpacing(Theme.lineSpacing(17, size: 12))
+            .foregroundStyle(Theme.ink2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var preview: some View {
@@ -432,22 +467,10 @@ struct CutoutInspector: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: CutoutMetrics.previewHeight)
+        .frame(minHeight: CutoutMetrics.previewMinHeight, maxHeight: CutoutMetrics.previewHeight)
         .clipShape(shape)
         .accessibilityElement()
         .accessibilityLabel(cutout.label.map { "Preview: \($0)" } ?? "Preview")
-    }
-
-    private func row(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            Text(title)
-                .font(.custom("Geist-Regular", fixedSize: 13))
-                .foregroundStyle(Theme.ink)
-            Spacer(minLength: 0)
-            Toggle(title, isOn: isOn)
-                .toggleStyle(KappeToggleStyle())
-                .labelsHidden()
-        }
     }
 }
 
@@ -468,4 +491,138 @@ private struct Checkerboard: View {
             context.fill(path, with: .color(CutoutMetrics.checkDark))
         }
     }
+}
+
+// MARK: - Size label and action bar
+
+/// "Subject, 300 × 488" under (or over) the selected subject.
+struct CutoutSizeLabel: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.custom("Geist-Medium", fixedSize: CutoutMetrics.labelFont))
+            .foregroundStyle(CutoutMetrics.chipInk)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, CutoutMetrics.labelPadding)
+            .frame(height: CutoutMetrics.labelHeight)
+            .background(RoundedRectangle(cornerRadius: CutoutMetrics.labelRadius, style: .continuous).fill(CutoutMetrics.chipFill))
+            .accessibilityHidden(true)   // the bar's buttons name the selection's actions; the inspector has the preview
+    }
+}
+
+/// Cutout-select-light.png, on the canvas: Lift to layer (primary), Remove background, a divider, Copy, Save.
+struct CutoutActionBar: View {
+    let cutout: CutoutSession
+    let session: EditorSession
+
+    var body: some View {
+        HStack(spacing: CutoutMetrics.barGap) {
+            button("Lift to layer", icon: "stack-2", primary: true) { cutout.liftToLayer() }
+                .help("Lift to layer (Return)")
+            button("Remove background", icon: "eraser") { cutout.removeBackground() }
+            Rectangle()
+                .fill(Color.white.opacity(0.18))
+                .frame(width: 1, height: CutoutMetrics.dividerHeight)
+                .padding(.horizontal, CutoutMetrics.dividerMargin)
+                .accessibilityHidden(true)
+            button("Copy", icon: "copy") { cutout.copy() }
+                .help("Copy cut-out")
+            button("Save", icon: "download") { session.saveCutout() }
+                .help("Save as capture")
+        }
+        .padding(CutoutMetrics.barPadding)
+        .background(RoundedRectangle(cornerRadius: CutoutMetrics.barRadius, style: .continuous).fill(CutoutMetrics.chipFill))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(cutout.label ?? "Cut out")
+    }
+
+    private func button(_ title: String, icon: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: CutoutMetrics.buttonIconGap) {
+                Icon(icon, size: CutoutMetrics.buttonIcon)
+                Text(title).lineLimit(1).fixedSize()
+            }
+        }
+        .buttonStyle(CutoutBarButtonStyle(primary: primary))
+    }
+}
+
+private struct CutoutBarButtonStyle: ButtonStyle {
+    let primary: Bool
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: CutoutMetrics.buttonRadius, style: .continuous)
+        let fill: Color = primary ? CutoutMetrics.chipInk : Color.white.opacity(hovered ? 0.1 : 0)
+        configuration.label
+            .font(.custom("Geist-Medium", fixedSize: CutoutMetrics.buttonFont))
+            .foregroundStyle(primary ? CutoutMetrics.primaryInk : CutoutMetrics.chipInk)
+            .padding(.horizontal, CutoutMetrics.buttonPadding)
+            .frame(height: CutoutMetrics.buttonHeight)
+            .background(shape.fill(fill))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .contentShape(shape)
+            .onHover { hovered = $0 }
+    }
+}
+
+/// Holds the size label and the action bar over the canvas, in the scroll view's own (unzoomed) space, so
+/// they keep their screen size at any zoom while following the subject. Clicks outside the bar fall
+/// through to the canvas. EditorScrollView lays it out (`update`) when the view scrolls, zooms or resizes,
+/// and when the selection changes.
+@MainActor
+final class CutoutSelectionOverlay: NSView {
+    private let session: EditorSession
+    private let label = PassThroughHostingView(rootView: CutoutSizeLabel(text: ""))
+    private let bar: NSHostingView<CutoutActionBar>
+
+    init(session: EditorSession) {
+        self.session = session
+        bar = NSHostingView(rootView: CutoutActionBar(cutout: session.cutout, session: session))
+        super.init(frame: .zero)
+        label.sizingOptions = [.intrinsicContentSize]
+        bar.sizingOptions = [.intrinsicContentSize]
+        addSubview(label)
+        addSubview(bar)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    /// Only the bar takes clicks.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, let local = superview.map({ convert(point, from: $0) }), bar.frame.contains(local) else { return nil }
+        return super.hitTest(point)
+    }
+
+    /// `canvas` is the zoomed canvas view, whose user space is image points in Cut out mode.
+    func update(canvas: NSView) {
+        let cutout = session.cutout, model = session.model
+        guard model.tool == .cutout, !model.isCropping, let subject = cutout.selectionRect, let text = cutout.label else {
+            isHidden = true
+            return
+        }
+        if label.rootView.text != text { label.rootView = CutoutSizeLabel(text: text) }
+        let rect = canvas.convert(subject, to: self)
+        var visible = bounds
+        // The hint bar along the bottom (and its distance from the edge) is not room for it: the bar keeps
+        // its 12 pt margin from the hint bar too.
+        if cutout.hintBarHeight > 0 {
+            visible.size.height = max(0, visible.height - cutout.hintBarHeight - EditorLayoutMetrics.canvasBarBottom)
+        }
+        let placement = CutoutBarLayout.place(subject: rect, label: label.fittingSize, bar: bar.fittingSize, visible: visible)
+        label.frame = placement.label
+        bar.frame = placement.bar
+        isHidden = false
+    }
+}
+
+/// A hosting view that never takes clicks (the size label).
+private final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

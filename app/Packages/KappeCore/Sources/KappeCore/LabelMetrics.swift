@@ -133,7 +133,7 @@ public enum HintBarMetrics {
 
     /// The editor's Cut out bar, at the bottom of the canvas while objects were found.
     public static let cutoutItems: [Item] = [
-        ("Hover", "an object"), ("Click", "select"), ("⇧ click", "add"), ("Return", "remove background"), ("Esc", "done"),
+        ("Hover", "an object"), ("Click", "select"), ("⇧ click", "add"), ("Return", "lift to layer"), ("Esc", "done"),
     ]
     /// The same items in two rows, for a canvas too narrow for one (the editor at its minimum width).
     public static let cutoutRows: [[Item]] = [Array(cutoutItems.prefix(3)), Array(cutoutItems.dropFirst(3))]

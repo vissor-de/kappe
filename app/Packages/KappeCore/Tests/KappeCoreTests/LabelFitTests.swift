@@ -77,7 +77,7 @@ import Testing
         // The bar sits on the canvas, between the tool rail and the inspector, 16 pt from its sides.
         let m = HintBarMetrics.self, e = EditorLayoutMetrics.self
         #expect(m.cutoutItems.map { "\($0.key) \($0.text)" }
-            == ["Hover an object", "Click select", "⇧ click add", "Return remove background", "Esc done"])
+            == ["Hover an object", "Click select", "⇧ click add", "Return lift to layer", "Esc done"])
         #expect(m.cutoutRows.flatMap { $0 }.map(\.key) == m.cutoutItems.map(\.key))
         #expect(e.minimumCanvasWidth == 522, "860 - 56 rail - 280 inspector - 2 lines, got \(e.minimumCanvasWidth)")
         let room = e.minimumCanvasWidth - 2 * e.canvasMargin
