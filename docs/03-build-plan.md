@@ -166,8 +166,8 @@ Done 2026-12-07.
 - [x] DMG with an Open Anyway guide (the signing certificate was made in Phase 2, decision 17): `app/scripts/make-dmg.sh`, background from `app/scripts/make-dmg-background.swift`.
 - [x] Appcast with EdDSA signatures: `app/scripts/make-appcast.sh` (not uploaded).
 - [ ] Appcast and DMG on kappe.pro.
-- [ ] GitHub Releases on vissor-de/kappe.
-- [ ] Make the repository public.
+- [x] GitHub Releases on vissor-de/kappe.
+- [x] Make the repository public.
 
 Step 1 done 2026-12-08: release preparation, nothing published.
 
