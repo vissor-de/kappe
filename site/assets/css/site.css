@@ -250,7 +250,6 @@ input { font-family: inherit; }
 
 /* ---------- Claude ---------- */
 .split-center { display: flex; justify-content: center; }
-.chat { box-sizing: border-box; width: 100%; max-width: 560px; margin: 0; display: flex; flex-direction: column; gap: 16px; padding: 24px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); }
 .shot-settings { box-sizing: border-box; width: 100%; max-width: 600px; padding: clamp(28px, calc(28px + 5 * (100vw - 390px) / 1050), 33px); }
 .fit-settings { --fx: 0; --fy: 0; --fw: 760; --fh: 777; border-radius: clamp(7px, calc(7px + 1 * (100vw - 390px) / 1050), 8px); }
 .command { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 14px; background: var(--surface-3); border: 1px solid var(--line); overflow: hidden; }
@@ -259,6 +258,44 @@ input { font-family: inherit; }
 .copy:hover { color: var(--ink); }
 .copy .copied, .copy.is-copied svg { display: none; }
 .copy.is-copied .copied { display: inline; }
+
+/* Claude: "Ask Claude about what you saw." Captures on the left, the Claude window on the right; on narrow
+   screens the three thumbnails in a row above the window. The thumbnails are scaled like the product shots. */
+.ask { display: flex; flex-direction: column; gap: 56px; }
+.ask-head { max-width: 980px; }
+.ask-stage { box-sizing: border-box; display: flex; gap: clamp(16px, calc(16px + 16 * (100vw - 390px) / 1050), 32px); padding: clamp(16px, calc(16px + 40 * (100vw - 390px) / 1050), 56px); border-radius: clamp(20px, calc(20px + 4 * (100vw - 390px) / 1050), 24px); }
+.ask-captures { display: flex; flex-direction: column; gap: 16px; width: 300px; flex: none; margin: 0; padding: 0; list-style: none; }
+.ask-card { box-sizing: border-box; margin: 0; display: flex; flex-direction: column; gap: 10px; padding: 8px 8px 12px; border-radius: 16px; background: var(--surface-3); border: 1px solid var(--line); }
+.fit-thumb { --fx: 0; --fy: 0; --fw: 282; --fh: 142; border-radius: 8px; }
+.fit-thumb > .stage > div { width: calc(var(--fw) * 1px); height: calc(var(--fh) * 1px); }
+.ask-card figcaption { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 0 4px; }
+.ask-card strong { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask-card figcaption span { font-size: 12px; line-height: 16px; color: var(--muted); }
+.ask-window { box-sizing: border-box; flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column; border-radius: clamp(14px, calc(14px + 2 * (100vw - 390px) / 1050), 16px); background: var(--page); border: 1px solid var(--line); overflow: hidden; }
+.ask-bar { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+.ask-dot { width: 12px; height: 12px; border-radius: 6px; background: #FF5F57; }
+.ask-dot:nth-child(2) { background: #FEBC2E; }
+.ask-dot:nth-child(3) { background: #28C840; }
+.ask-title { flex: 1; margin-right: 52px; text-align: center; font-size: 13px; font-weight: 600; color: var(--ink); }
+.ask-body { flex: 1; display: flex; flex-direction: column; gap: clamp(16px, calc(16px + 8 * (100vw - 390px) / 1050), 24px); padding: clamp(20px, calc(20px + 12 * (100vw - 390px) / 1050), 32px) clamp(20px, calc(20px + 16 * (100vw - 390px) / 1050), 36px) clamp(20px, calc(20px + 8 * (100vw - 390px) / 1050), 28px); }
+.ask-question { align-self: flex-end; max-width: 80%; margin: 0; padding: 12px 16px; border-radius: 14px; background: var(--switch); color: var(--ink); font-size: 15px; line-height: 22px; }
+.ask-tool { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ask-read { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.ask-meta { font-size: 13px; color: var(--muted); }
+.ask-answer { margin: 0; font-size: clamp(15px, calc(15px + 6 * (100vw - 390px) / 1050), 21px); line-height: clamp(24px, calc(24px + 10 * (100vw - 390px) / 1050), 34px); letter-spacing: -0.005em; color: var(--ink); }
+.ask-fix { margin: 0; font-size: clamp(15px, calc(15px + 2 * (100vw - 390px) / 1050), 17px); line-height: clamp(24px, calc(24px + 3 * (100vw - 390px) / 1050), 27px); color: var(--muted); }
+.ask-answer b, .ask-fix b { font-weight: 600; color: var(--ink); }
+.ask-reply { box-sizing: border-box; margin-top: auto; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 8px 0 16px; border-radius: 14px; border: 1px solid var(--line); font-size: 15px; color: var(--muted); }
+.ask-reply > span:first-child { flex: 1; }
+.ask-send { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: var(--ink); color: var(--on-ink); }
+@media (max-width: 899px) {
+  .ask-stage { flex-direction: column; }
+  .ask-captures { width: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(2px, calc(2px + (100vw - 390px) * 0.03), 16px); }
+  .ask-card { gap: 0; padding: 6px; border-radius: 12px; }
+  .ask-card figcaption { display: none; }
+  .fit-thumb { --fh: 179.45; border-radius: 6px; }
+  .ask-window { flex: none; }
+}
 
 /* ---------- Download ---------- */
 .actions-hero { margin-top: 8px; }
