@@ -239,14 +239,19 @@ public struct SubjectLift: Codable, Equatable, Sendable {
     public var behindCount: Int {
         didSet { behindCount = max(0, behindCount) }
     }
+    /// Hidden with the Layers panel's eye: not drawn, exported or hit. Missing in the JSON: false.
+    public var subjectHidden: Bool
+    public var backgroundHidden: Bool
 
     public init(mask: CutoutMask, offset: CGPoint = .zero, scale: Double = 1, background: LiftBackground = .colour(nil),
-                behindCount: Int = 0) {
+                behindCount: Int = 0, subjectHidden: Bool = false, backgroundHidden: Bool = false) {
         self.mask = mask
         self.offset = offset
         self.scale = Self.clampScale(scale)
         self.background = background.clamped
         self.behindCount = max(0, behindCount)
+        self.subjectHidden = subjectHidden
+        self.backgroundHidden = backgroundHidden
     }
 
     static func clampScale(_ s: Double) -> Double {
@@ -254,7 +259,7 @@ public struct SubjectLift: Codable, Equatable, Sendable {
         return min(max(s, scaleRange.lowerBound), scaleRange.upperBound)
     }
 
-    private enum CodingKeys: String, CodingKey { case mask, offset, scale, background, behindCount }
+    private enum CodingKeys: String, CodingKey { case mask, offset, scale, background, behindCount, subjectHidden, backgroundHidden }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -262,7 +267,39 @@ public struct SubjectLift: Codable, Equatable, Sendable {
                   offset: try c.decodeIfPresent(CGPoint.self, forKey: .offset) ?? .zero,
                   scale: try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1,
                   background: try c.decodeIfPresent(LiftBackground.self, forKey: .background) ?? .colour(nil),
-                  behindCount: try c.decodeIfPresent(Int.self, forKey: .behindCount) ?? 0)
+                  behindCount: try c.decodeIfPresent(Int.self, forKey: .behindCount) ?? 0,
+                  subjectHidden: try c.decodeIfPresent(Bool.self, forKey: .subjectHidden) ?? false,
+                  backgroundHidden: try c.decodeIfPresent(Bool.self, forKey: .backgroundHidden) ?? false)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(mask, forKey: .mask)
+        try c.encode(offset, forKey: .offset)
+        try c.encode(scale, forKey: .scale)
+        try c.encode(background, forKey: .background)
+        try c.encode(behindCount, forKey: .behindCount)
+        if subjectHidden { try c.encode(true, forKey: .subjectHidden) }
+        if backgroundHidden { try c.encode(true, forKey: .backgroundHidden) }
+    }
+
+    /// Whether `point` (image points) is on the subject where it is drawn: inside its mask, at its placed
+    /// position. A hidden subject is never hit.
+    public func contains(_ point: CGPoint, scale pixelsPerPoint: Double) -> Bool {
+        guard !subjectHidden else { return false }
+        let local = point.applying(placement(scale: pixelsPerPoint).inverted())
+        let s = pixelsPerPoint > 0 ? pixelsPerPoint : 1
+        let px = Int((Double(local.x) * s).rounded(.down)) - mask.bounds.x
+        let py = Int((Double(local.y) * s).rounded(.down)) - mask.bounds.y
+        guard px >= 0, py >= 0, px < mask.bounds.width, py < mask.bounds.height, let alpha = mask.alphaMask,
+              alpha.width == mask.bounds.width, alpha.height == mask.bounds.height else { return false }
+        return alpha[px, py] >= AlphaMask.threshold
+    }
+
+    /// The subject's size where it is drawn, in pixels (its bounds, times its scale with a Colour background).
+    public var placedPixelSize: (width: Int, height: Int) {
+        let s = background.allowsMoving ? scale : 1
+        return (Int((Double(mask.bounds.width) * s).rounded()), Int((Double(mask.bounds.height) * s).rounded()))
     }
 
     /// The mask's bounds in image points.

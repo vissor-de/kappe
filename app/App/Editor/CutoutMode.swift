@@ -21,6 +21,10 @@ enum CutoutMetrics {
     static let outline: CGFloat = 2
     static let outlineOffset: CGFloat = 3
     static let outlineRadius: CGFloat = 6
+    /// The selected lifted subject: box 4 pt outside it, 8 pt handles with 2 pt corners.
+    static let selectionOffset: CGFloat = 4
+    static let handleSize: CGFloat = 8
+    static let handleRadius: CGFloat = 2
     /// "Subject, 300 × 488": 11 pt medium #F7F4F2 on #2C2C2E, 8 pt sides, 22 pt high, 6 pt corners
     /// (where it goes: CutoutBarLayout).
     static let labelFont: CGFloat = 11
@@ -262,8 +266,16 @@ final class CutoutSession {
     }
 
     /// Copy cut-out: PNG on the clipboard.
-    func copy() {
-        guard let image = render() else {
+    func copy() { copy(render()) }
+
+    /// The Layers panel's lifted subject alone (moved or not), as a transparent PNG.
+    var subjectImage: CGImage? { EditRenderer.subjectImage(model.document, original: original) }
+
+    /// Copy subject only.
+    func copySubject() { copy(subjectImage) }
+
+    private func copy(_ rendered: CGImage?) {
+        guard let image = rendered else {
             Self.log.notice("Cut out: Copy without a subject selected")
             CaptureToast.shared.info("Nothing to cut out", detail: "Click a subject first.")
             return
@@ -282,7 +294,16 @@ final class CutoutSession {
 
     /// Save as capture: a new PNG capture in the Library, same source app, titled "<title> cutout".
     func save(as capture: Capture, title: String, screen: NSScreen?) {
-        guard let image = render() else {
+        save(render(), as: capture, title: title, screen: screen)
+    }
+
+    /// Save subject as capture: the same with the lifted subject alone.
+    func saveSubject(as capture: Capture, title: String, screen: NSScreen?) {
+        save(subjectImage, as: capture, title: title, screen: screen)
+    }
+
+    private func save(_ rendered: CGImage?, as capture: Capture, title: String, screen: NSScreen?) {
+        guard let image = rendered else {
             Self.log.notice("Cut out: Save without a subject selected")
             CaptureToast.shared.info("Nothing to cut out", detail: "Click a subject first.", on: screen)
             return
@@ -309,12 +330,12 @@ final class CutoutSession {
     }
 
     /// Lift to layer (Return): the selection becomes its own layer over the screenshot as it is (one undo
-    /// step), then Select. Selecting the subject layer there comes with the Select side of the feature.
+    /// step), then Select with the subject layer selected.
     func liftToLayer() {
         lift(background: .original, action: "Lift to layer")
     }
 
-    /// Remove background: the same on background None (transparent), then Select.
+    /// Remove background: the same on background None (transparent), then Select with the subject selected.
     func removeBackground() {
         lift(background: .colour(nil), action: "Remove background")
     }
@@ -327,6 +348,7 @@ final class CutoutSession {
         }
         model.setLift(SubjectLift(mask: cutout, background: background))
         model.tool = .select
+        model.selectSubject()
     }
 }
 
@@ -374,6 +396,31 @@ enum CutoutCanvas {
             ctx.addPath(CGPath(roundedRect: ring, cornerWidth: radius, cornerHeight: radius, transform: nil))
             ctx.strokePath()
         }
+    }
+
+    /// The selected lifted subject (Cutout-layers-light.html): a 1 pt #0B0B0B box 4 pt outside its bounds, and
+    /// 8 pt white square handles (2 pt corners, 1 pt #0B0B0B border) centred on its corners and edge midpoints.
+    /// `placed` is in the canvas's points; `s` is points per screen point. The handles do nothing yet.
+    static func drawSubjectSelection(_ placed: CGRect, scale s: CGFloat, in ctx: CGContext) {
+        let ink = CGColor(srgbRed: 0x0B / 255, green: 0x0B / 255, blue: 0x0B / 255, alpha: 1)
+        let box = placed.insetBy(dx: -CutoutMetrics.selectionOffset * s, dy: -CutoutMetrics.selectionOffset * s)
+        ctx.saveGState()
+        ctx.setStrokeColor(ink)
+        ctx.setLineWidth(s)
+        ctx.stroke(box.insetBy(dx: s / 2, dy: s / 2))
+        let size = CutoutMetrics.handleSize * s, radius = CutoutMetrics.handleRadius * s
+        for x in [box.minX, box.midX, box.maxX] {
+            for y in [box.minY, box.midY, box.maxY] where !(x == box.midX && y == box.midY) {
+                let r = CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size).insetBy(dx: s / 2, dy: s / 2)
+                let path = CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                ctx.setFillColor(.white)
+                ctx.addPath(path)
+                ctx.fillPath()
+                ctx.addPath(path)
+                ctx.strokePath()
+            }
+        }
+        ctx.restoreGState()
     }
 
     private static func points(_ r: PixelRect, _ px: CGFloat) -> CGRect {
@@ -475,7 +522,7 @@ struct CutoutInspector: View {
 }
 
 /// #E6E6E6 squares on #FFFFFF in a checkerboard, in both appearances (the design's dark file has the same).
-private struct Checkerboard: View {
+struct Checkerboard: View {
     let size: CGFloat
 
     var body: some View {

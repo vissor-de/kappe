@@ -80,11 +80,24 @@ public struct ToolStyle: Equatable, Sendable {
 @Observable
 public final class EditorModel {
     public private(set) var document: EditDocument
-    public var selection: Set<UUID> = []
+    /// Selected objects. Selecting any deselects the lifted subject.
+    public var selection: Set<UUID> = [] {
+        didSet { if !selection.isEmpty, subjectSelected { subjectSelected = false } }
+    }
+    /// The lifted subject is selected (the Layers panel's Subject row, or a click on it). Never together with
+    /// objects, and only while the document has a lift.
+    public private(set) var subjectSelected = false
+    /// What Blur and Colour start from when switched to: the last amount (60 at first) and the last colour
+    /// (None at first).
+    public private(set) var lastLiftBlur: Double = 60
+    public private(set) var lastLiftColour: LiftColour?
     public var tool: EditorTool = .arrow {
         didSet {
             guard tool != oldValue else { return }
-            if tool != .select { selection = [] }
+            if tool != .select {
+                selection = []
+                subjectSelected = false
+            }
             if tool == .crop { beginCrop(returningTo: oldValue) } else if oldValue == .crop { cropDraft = nil }
         }
     }
@@ -158,6 +171,7 @@ public final class EditorModel {
     public func undo() {
         guard let previous = history.undo(document) else { return }
         document = previous
+        if document.lift == nil { subjectSelected = false }
         selection = selection.filter { document.index(of: $0) != nil }
         editingText = nil
         revision += 1
@@ -166,6 +180,7 @@ public final class EditorModel {
     public func redo() {
         guard let next = history.redo(document) else { return }
         document = next
+        if document.lift == nil { subjectSelected = false }
         selection = selection.filter { document.index(of: $0) != nil }
         editingText = nil
         revision += 1
@@ -249,12 +264,39 @@ public final class EditorModel {
     // MARK: Selection edits
 
     public func hitTest(_ point: CGPoint, tolerance: CGFloat) -> UUID? {
-        document.annotations.last { $0.hit(point, tolerance: tolerance) }?.id
+        document.annotations.last { !$0.hidden && $0.hit(point, tolerance: tolerance) }?.id
+    }
+
+    /// What a click at `point` (image points) hits, front to back: the objects in front of the lifted subject,
+    /// the subject's pixels where it is drawn, then the objects behind it. Hidden layers are not hit.
+    public enum Layer: Equatable { case object(UUID), subject }
+
+    public func hitLayer(_ point: CGPoint, tolerance: CGFloat) -> Layer? {
+        let annotations = document.annotations
+        let behind = document.behindCount
+        for i in annotations.indices.reversed() {
+            if i == behind - 1, let lift = document.lift, lift.contains(point, scale: document.scale) { return .subject }
+            if !annotations[i].hidden, annotations[i].hit(point, tolerance: tolerance) { return .object(annotations[i].id) }
+        }
+        if behind == 0, let lift = document.lift, lift.contains(point, scale: document.scale) { return .subject }
+        return nil
+    }
+
+    /// Selects the lifted subject (and nothing else).
+    public func selectSubject() {
+        guard document.lift != nil else { return }
+        selection = []
+        subjectSelected = true
+    }
+
+    public func deselectAll() {
+        selection = []
+        subjectSelected = false
     }
 
     /// A handle of a selected object near `point`.
     public func handle(at point: CGPoint, tolerance: CGFloat) -> (id: UUID, handle: Handle)? {
-        for a in document.annotations.reversed() where selection.contains(a.id) {
+        for a in document.annotations.reversed() where selection.contains(a.id) && !a.hidden {
             for (handle, p) in a.handles where hypot(p.x - point.x, p.y - point.y) <= tolerance {
                 return (a.id, handle)
             }
@@ -433,7 +475,50 @@ public final class EditorModel {
     /// The lifted subject's background, one undo step. Offset and scale are kept when it changes to Original
     /// or Blur, which ignore them, so switching back to Colour puts the subject where it was.
     public func setLiftBackground(_ background: LiftBackground) {
+        remember(background)
         change { $0.lift?.background = background }
+    }
+
+    /// The Background control's three choices: Blur and Colour come back with the last amount and colour.
+    public enum LiftBackgroundKind: Hashable, CaseIterable { case original, blur, colour }
+
+    public func setLiftBackgroundKind(_ kind: LiftBackgroundKind) {
+        switch kind {
+        case .original: setLiftBackground(.original)
+        case .blur: setLiftBackground(.blur(amount: lastLiftBlur))
+        case .colour: setLiftBackground(.colour(lastLiftColour))
+        }
+    }
+
+    /// The Blur slider: `live` while dragging, inside `beginGesture`/`endGesture`, so a drag is one undo step.
+    public func setLiftBlur(_ amount: Double, live: Bool) {
+        guard case .blur? = document.lift?.background else { return }
+        let background = LiftBackground.blur(amount: amount).clamped
+        remember(background)
+        if live { update { $0.lift?.background = background } } else { change { $0.lift?.background = background } }
+    }
+
+    private func remember(_ background: LiftBackground) {
+        switch background {
+        case .blur(let amount): lastLiftBlur = min(max(amount, LiftBackground.amountRange.lowerBound), LiftBackground.amountRange.upperBound)
+        case .colour(let colour): lastLiftColour = colour
+        case .original: break
+        }
+    }
+
+    /// The Layers panel's eye on an object, one undo step.
+    public func setHidden(_ id: UUID, _ hidden: Bool) {
+        change { $0[id]?.hidden = hidden }
+        if hidden { selection.remove(id) }
+    }
+
+    public func setSubjectHidden(_ hidden: Bool) {
+        change { $0.lift?.subjectHidden = hidden }
+        if hidden { subjectSelected = false }
+    }
+
+    public func setBackgroundHidden(_ hidden: Bool) {
+        change { $0.lift?.backgroundHidden = hidden }
     }
 
     /// Moves the subject by `delta` image points, one undo step. Only with a Colour background.
@@ -463,6 +548,7 @@ public final class EditorModel {
     /// Puts the subject back into the screenshot, one undo step.
     public func removeLift() {
         change { $0.lift = nil }
+        subjectSelected = false
     }
 
     /// Replaces the whole document (revert), as one undo step.
@@ -470,5 +556,6 @@ public final class EditorModel {
         change { $0 = document }
         selection = []
         editingText = nil
+        subjectSelected = false
     }
 }

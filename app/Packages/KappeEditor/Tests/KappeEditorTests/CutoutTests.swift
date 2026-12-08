@@ -308,3 +308,161 @@ private let red: [UInt8] = [255, 51, 51, 255], blue: [UInt8] = [51, 51, 255, 255
         #expect(model.document.lift?.behindCount == 1)
     }
 }
+
+@Suite struct LayersTests {
+    private func document() throws -> (EditDocument, Annotation, Annotation, Annotation) {
+        let text = Annotation(kind: .text, start: CGPoint(x: 2, y: 2), end: CGPoint(x: 2, y: 2), text: "Halde\nvase")
+        let blur = Annotation(kind: .blur, start: .zero, end: CGPoint(x: 10, y: 10))
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0, y: 25), end: CGPoint(x: 8, y: 28), color: .blue)
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1, annotations: [text, blur, arrow])
+        doc.lift = SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), background: .blur(amount: 60),
+                               behindCount: 1)
+        return (doc, text, blur, arrow)
+    }
+
+    @Test func rowsRunFrontToBack() throws {
+        let (doc, text, _, arrow) = try document()
+        let rows = LayerList.rows(doc)
+        #expect(rows.map(\.name) == ["Arrow", "Subject", "Halde", "Background"])   // no blur row
+        #expect(rows.map(\.detail) == ["Blue", "21 × 10", "Text", "Blurred"])
+        #expect(rows[0].kind == .object(arrow.id, .arrow) && rows[2].kind == .object(text.id, .text))
+        var none = doc
+        none.lift?.background = .colour(nil)
+        #expect(LayerList.rows(none).last?.detail == "None")
+        none.lift?.background = .colour(.blush)
+        #expect(LayerList.rows(none).last?.detail == "Blush")
+        #expect(LayerList.rows(EditDocument(imageWidth: 4, imageHeight: 4, scale: 1)).isEmpty)
+    }
+
+    @Test func hiddenDecodesAsFalseAndRoundTrips() throws {
+        let old = """
+        {"id":"6F1C2D3E-1111-4222-8333-944455566677","kind":"arrow","start":[1,2],"end":[3,4],"color":"#F43F72",
+         "width":"regular","arrowStyle":"straight"}
+        """
+        let a = try JSONDecoder().decode(Annotation.self, from: Data(old.utf8))
+        #expect(!a.hidden)
+        let plain = try #require(String(data: try JSONEncoder().encode(a), encoding: .utf8))
+        #expect(!plain.contains("hidden"))
+        var (doc, _, _, _) = try document()
+        doc.annotations[0].hidden = true
+        doc.lift?.subjectHidden = true
+        doc.lift?.backgroundHidden = true
+        let back = try EditDocument.decode(try doc.encoded())
+        #expect(back == doc)
+        let lift = try JSONDecoder().decode(SubjectLift.self, from: Data(#"{"mask":\#(String(data: try JSONEncoder().encode(doc.lift!.mask), encoding: .utf8)!)}"#.utf8))
+        #expect(!lift.subjectHidden && !lift.backgroundHidden && lift.background == .colour(nil))
+    }
+
+    @Test func hiddenLayersAreNotRendered() throws {
+        let mask = try #require(CutoutMask(fullMask: syntheticMask()))
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
+        doc.annotations = [Annotation(kind: .highlighter, start: .zero, end: CGPoint(x: 40, y: 30), color: .blue)]
+        doc.lift = SubjectLift(mask: mask, background: .colour(.white))
+        let original = solid(width: 40, height: 30)
+        var px = pixels(try #require(EditRenderer.render(doc, original: original)))
+        #expect(rgba(px, width: 40, x: 2, y: 2) != white)        // the highlighter, in front
+        doc.annotations[0].hidden = true
+        doc.lift?.subjectHidden = true
+        px = pixels(try #require(EditRenderer.render(doc, original: original)))
+        #expect(rgba(px, width: 40, x: 2, y: 2) == white)        // highlighter hidden
+        #expect(rgba(px, width: 40, x: 15, y: 10) == white)      // subject hidden
+        doc.lift?.backgroundHidden = true
+        px = pixels(try #require(EditRenderer.render(doc, original: original)))
+        #expect(alpha(px, width: 40, x: 2, y: 2) == 0)           // nothing at all
+    }
+
+    @Test func subjectImageIsTheSubjectAlone() throws {
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
+        doc.lift = SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), offset: CGPoint(x: 5, y: 5), scale: 2)
+        let image = try #require(EditRenderer.subjectImage(doc, original: twoTone(width: 40, height: 30, split: 10)))
+        #expect(image.width == 21 && image.height == 10)         // the bounds: x 10…30, y 5…14, not moved or scaled
+        let px = pixels(image)
+        #expect(rgba(px, width: 21, x: 0, y: 0) == red)          // original row 5
+        #expect(rgba(px, width: 21, x: 0, y: 9) == blue)         // original row 14
+        #expect(alpha(px, width: 21, x: 20, y: 0) == 0)          // the soft edge column, outside the subject here
+    }
+}
+
+@MainActor
+@Suite struct LayersModelTests {
+    private func model() throws -> (EditorModel, UUID) {
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0, y: 25), end: CGPoint(x: 8, y: 28))
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1, annotations: [arrow])
+        doc.lift = SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), background: .original)
+        let model = EditorModel(document: doc)
+        model.tool = .select
+        return (model, arrow.id)
+    }
+
+    @Test func clickingHitsFrontToBack() throws {
+        let (model, arrow) = try model()
+        #expect(model.hitLayer(CGPoint(x: 15, y: 10), tolerance: 2) == .subject)
+        #expect(model.hitLayer(CGPoint(x: 2, y: 2), tolerance: 2) == nil)            // not the subject's pixels
+        #expect(model.hitLayer(CGPoint(x: 4, y: 26.5), tolerance: 2) == .object(arrow))
+        model.setSubjectHidden(true)
+        #expect(model.hitLayer(CGPoint(x: 15, y: 10), tolerance: 2) == nil)
+        model.setSubjectHidden(false)
+        // Moved with a Colour background: hit where it is drawn.
+        model.setLiftBackground(.colour(nil))
+        model.moveLift(by: CGVector(dx: 0, dy: 10))
+        #expect(model.hitLayer(CGPoint(x: 15, y: 6), tolerance: 2) == nil)
+        #expect(model.hitLayer(CGPoint(x: 15, y: 16), tolerance: 2) == .subject)
+    }
+
+    @Test func subjectSelection() throws {
+        let (model, arrow) = try model()
+        model.selectSubject()
+        #expect(model.subjectSelected && model.selection.isEmpty)
+        model.selection = [arrow]
+        #expect(!model.subjectSelected)
+        model.selectSubject()
+        model.tool = .arrow
+        #expect(!model.subjectSelected)
+        model.tool = .select
+        model.selectSubject()
+        model.removeLift()
+        #expect(!model.subjectSelected)
+        model.undo()                 // the lift is back, nothing selected
+        #expect(model.document.lift != nil && !model.subjectSelected)
+        model.selectSubject()
+        model.redo()                 // removed again: the subject cannot stay selected
+        #expect(model.document.lift == nil && !model.subjectSelected)
+        model.selectSubject()
+        #expect(!model.subjectSelected)
+    }
+
+    @Test func eyesAreUndoSteps() throws {
+        let (model, arrow) = try model()
+        model.setHidden(arrow, true)
+        #expect(model.document[arrow]?.hidden == true)
+        model.setSubjectHidden(true)
+        model.setBackgroundHidden(true)
+        #expect(model.document.lift?.subjectHidden == true && model.document.lift?.backgroundHidden == true)
+        model.undo(); model.undo(); model.undo()
+        #expect(model.document[arrow]?.hidden == false && model.document.lift?.subjectHidden == false
+            && model.document.lift?.backgroundHidden == false)
+    }
+
+    @Test func backgroundKindsRememberTheirValues() throws {
+        let (model, _) = try model()
+        model.setLiftBackgroundKind(.colour)
+        #expect(model.document.lift?.background == .colour(nil))     // the first switch picks None
+        model.setLiftBackground(.colour(.sand))
+        model.setLiftBackgroundKind(.blur)
+        #expect(model.document.lift?.background == .blur(amount: 60))
+        // A slider drag is one undo step.
+        let before = model.document
+        model.beginGesture()
+        model.setLiftBlur(20, live: true)
+        model.setLiftBlur(35, live: true)
+        model.endGesture()
+        #expect(model.document.lift?.background == .blur(amount: 35))
+        model.undo()
+        #expect(model.document == before)
+        model.redo()
+        model.setLiftBackgroundKind(.colour)
+        #expect(model.document.lift?.background == .colour(.sand))
+        model.setLiftBackgroundKind(.blur)
+        #expect(model.document.lift?.background == .blur(amount: 35))
+    }
+}

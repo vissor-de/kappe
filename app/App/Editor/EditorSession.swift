@@ -69,6 +69,10 @@ final class EditorSession {
         cutout.save(as: capture, title: title, screen: canvas?.window?.screen)
     }
 
+    func saveSubject() {
+        cutout.saveSubject(as: capture, title: title, screen: canvas?.window?.screen)
+    }
+
     static func open(_ capture: Capture, saveFolder: URL, storage: EditStorage = .default) async -> EditorSession? {
         let file = capture.fileURL(saveFolder: saveFolder)
         let id = capture.id, scale = capture.scale

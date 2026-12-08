@@ -279,11 +279,13 @@ public struct Annotation: Codable, Equatable, Sendable, Identifiable {
     /// is not offered again while the object exists, and its label for the canvas ("Email hidden").
     public var redactionID: String?
     public var redactionLabel: String?
+    /// Hidden with the Layers panel's eye: kept, but not drawn, exported or hit. Missing in the JSON: false.
+    public var hidden: Bool
 
     public init(id: UUID = UUID(), kind: Kind, start: CGPoint, end: CGPoint, control: CGPoint? = nil,
                 color: PaletteColor? = nil, width: StrokeWidth = .regular, arrowStyle: ArrowStyle = .straight,
                 text: String? = nil, fontSize: TextSize? = nil, number: Int? = nil, strength: EffectStrength? = nil,
-                redactionID: String? = nil, redactionLabel: String? = nil) {
+                redactionID: String? = nil, redactionLabel: String? = nil, hidden: Bool = false) {
         self.id = id
         self.kind = kind
         self.start = start
@@ -298,6 +300,51 @@ public struct Annotation: Codable, Equatable, Sendable, Identifiable {
         self.strength = strength ?? (kind.hasStrength ? .medium : nil)
         self.redactionID = redactionID
         self.redactionLabel = redactionLabel
+        self.hidden = hidden
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, start, end, control, color, width, arrowStyle, text, fontSize, number, strength, redactionID,
+             redactionLabel, hidden
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        start = try c.decode(CGPoint.self, forKey: .start)
+        end = try c.decode(CGPoint.self, forKey: .end)
+        control = try c.decodeIfPresent(CGPoint.self, forKey: .control)
+        color = try c.decode(PaletteColor.self, forKey: .color)
+        width = try c.decode(StrokeWidth.self, forKey: .width)
+        arrowStyle = try c.decode(ArrowStyle.self, forKey: .arrowStyle)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        fontSize = try c.decodeIfPresent(TextSize.self, forKey: .fontSize)
+        number = try c.decodeIfPresent(Int.self, forKey: .number)
+        strength = try c.decodeIfPresent(EffectStrength.self, forKey: .strength)
+        redactionID = try c.decodeIfPresent(String.self, forKey: .redactionID)
+        redactionLabel = try c.decodeIfPresent(String.self, forKey: .redactionLabel)
+        hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
+    }
+
+    /// As the synthesized encoding was, plus `hidden` only when true (files without hidden objects are unchanged).
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(start, forKey: .start)
+        try c.encode(end, forKey: .end)
+        try c.encodeIfPresent(control, forKey: .control)
+        try c.encode(color, forKey: .color)
+        try c.encode(width, forKey: .width)
+        try c.encode(arrowStyle, forKey: .arrowStyle)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(fontSize, forKey: .fontSize)
+        try c.encodeIfPresent(number, forKey: .number)
+        try c.encodeIfPresent(strength, forKey: .strength)
+        try c.encodeIfPresent(redactionID, forKey: .redactionID)
+        try c.encodeIfPresent(redactionLabel, forKey: .redactionLabel)
+        if hidden { try c.encode(hidden, forKey: .hidden) }
     }
 
     public mutating func offset(by v: CGVector) {

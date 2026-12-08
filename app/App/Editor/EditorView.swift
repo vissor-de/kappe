@@ -296,6 +296,9 @@ private struct EditorInspector: View {
                 CutoutInspector(session: session, cutout: session.cutout)
             } else if review.showsReview {
                 RedactionInspector(review: review)
+            } else if model.tool == .select, model.document.lift != nil, model.selection.isEmpty {
+                // A lifted subject: the Layers panel while the subject or nothing is selected.
+                LayersInspector(session: session)
             } else {
                 objectInspector
             }

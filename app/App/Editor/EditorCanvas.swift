@@ -233,6 +233,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         withObservationTracking {
             _ = model.document
             _ = model.selection
+            _ = model.subjectSelected
             _ = model.editingText
             _ = model.cropDraft
             _ = session.zoom
@@ -310,6 +311,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                           overlay: .init(selected: model.selection, handleScale: 1 / zoom, hiddenText: model.editingText),
                           cropping: cropping, wallpaper: session.wallpaper)
         if cropping, let draft = model.cropDraft { drawCrop(draft, in: ctx) }
+        if !cropping, model.subjectSelected, let lift = model.document.lift, !lift.subjectHidden {
+            let placed = lift.placedBounds(scale: model.document.scale)
+                .offsetBy(dx: layout.imageOrigin.x, dy: layout.imageOrigin.y)
+            CutoutCanvas.drawSubjectSelection(placed, scale: 1 / zoom, in: ctx)
+        }
         if !cropping {
             let origin = layout.imageOrigin
             RedactionCanvas.drawHiddenLabels(model.document, selection: model.selection, origin: origin, scale: 1 / zoom, in: ctx)
@@ -423,6 +429,11 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             return
         }
         if model.tool == .select {
+            // With a lifted subject: what is in front of it, its pixels, then what is behind it.
+            if model.document.lift != nil, case .subject? = model.hitLayer(p, tolerance: tolerance) {
+                model.selectSubject()   // moving and resizing it come with the next step
+                return
+            }
             if let hit {
                 if event.modifierFlags.contains(.shift) {
                     if model.selection.contains(hit) { model.selection.remove(hit) } else { model.selection.insert(hit) }
@@ -432,7 +443,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
                 model.beginGesture()
                 drag = .move(last: p)
             } else {
-                model.selection = []
+                model.deselectAll()
             }
             return
         }
@@ -548,7 +559,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             } else if session.redaction.showsReview {
                 session.redaction.endReview()
             } else {
-                model.selection = []
+                model.deselectAll()
             }
             return
         case 123, 124, 125, 126:   // arrows nudge 1 pt, Shift 10 pt

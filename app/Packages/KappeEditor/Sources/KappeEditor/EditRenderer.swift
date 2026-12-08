@@ -67,13 +67,13 @@ public enum EditRenderer {
         } else {
             if let image { drawPixels(document, image: image, in: context) }
             drawSolids(document, in: context)
-            for annotation in document.annotations where !annotation.kind.isEffect {
+            for annotation in document.annotations where !annotation.kind.isEffect && !annotation.hidden {
                 draw(annotation, in: context, hideText: overlay?.hiddenText == annotation.id)
             }
         }
         context.restoreGState()
         if let overlay {
-            for annotation in document.annotations where overlay.selected.contains(annotation.id) {
+            for annotation in document.annotations where overlay.selected.contains(annotation.id) && !annotation.hidden {
                 drawSelection(annotation, in: context, scale: overlay.handleScale)
             }
         }
@@ -124,11 +124,13 @@ public enum EditRenderer {
     static func drawLifted(_ lift: SubjectLift, document: EditDocument, image: CGImage?, in context: CGContext,
                            hiddenText: UUID?) {
         let area = CGRect(origin: .zero, size: document.imageSize)
-        switch lift.background {
-        case .original:
+        switch lift.backgroundHidden ? nil : lift.background {
+        case nil:
+            break   // hidden in the Layers panel: nothing where the screenshot was
+        case .original?:
             if let image { drawPixels(document, image: image, in: context) }
             drawSolids(document, in: context)
-        case .blur:
+        case .blur?:
             if let image {
                 if let blurred = LiftBlur.image(document, image: image, points: lift.background.blurPoints) {
                     drawImage(blurred, in: area, context: context)
@@ -137,17 +139,17 @@ public enum EditRenderer {
                 }
             }
             drawSolids(document, in: context)
-        case .colour(let colour):
+        case .colour(let colour)?:
             if let colour {
                 context.setFillColor(color(colour.hex))
                 context.fill(area)
             }
         }
         let behind = document.behindCount
-        for annotation in document.annotations[..<behind] where !annotation.kind.isEffect {
+        for annotation in document.annotations[..<behind] where !annotation.kind.isEffect && !annotation.hidden {
             draw(annotation, in: context, hideText: hiddenText == annotation.id)
         }
-        if let image {
+        if let image, !lift.subjectHidden {
             context.saveGState()
             context.concatenate(lift.placement(scale: document.scale))
             clip(to: lift.mask, document: document, in: context)
@@ -155,9 +157,30 @@ public enum EditRenderer {
             drawSolids(document, in: context)
             context.restoreGState()
         }
-        for annotation in document.annotations[behind...] where !annotation.kind.isEffect {
+        for annotation in document.annotations[behind...] where !annotation.kind.isEffect && !annotation.hidden {
             draw(annotation, in: context, hideText: hiddenText == annotation.id)
         }
+    }
+
+    /// The lifted subject alone, at the original's pixel density and its own size (not moved or scaled), on
+    /// transparency, cropped to its mask's bounds: Copy subject only, Save subject as capture and the Layers
+    /// thumbnail. Its pixels are the screenshot's with the blur, pixelate and solid areas, as drawn.
+    public static func subjectImage(_ document: EditDocument, original: CGImage) -> CGImage? {
+        guard let lift = document.lift else { return nil }
+        let b = lift.mask.bounds
+        guard b.width > 0, b.height > 0 else { return nil }
+        let space = original.colorSpace?.model == .rgb ? original.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: b.width, height: b.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let sx = CGFloat(original.width) / CGFloat(max(1, document.imageWidth))
+        let sy = CGFloat(original.height) / CGFloat(max(1, document.imageHeight))
+        // Image points to the output's pixels, top-left origin, the mask's bounds at (0, 0).
+        context.translateBy(x: -CGFloat(b.x), y: CGFloat(b.height + b.y))
+        context.scaleBy(x: sx, y: -sy)
+        clip(to: lift.mask, document: document, in: context)
+        drawPixels(document, image: original, in: context)
+        drawSolids(document, in: context)
+        return context.makeImage()
     }
 
     /// Clips the flipped (top-left, image points) user space to a cutout mask; outside its bounds nothing shows.
