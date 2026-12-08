@@ -1,0 +1,144 @@
+# Kappe Xcode project. Generate with: xcodegen generate (run in this folder).
+name: Kappe
+options:
+  bundleIdPrefix: pro.kappe
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+packages:
+  KappeCore: { path: Packages/KappeCore }
+  KappeCapture: { path: Packages/KappeCapture }
+  KappeVision: { path: Packages/KappeVision }
+  KappeEditor: { path: Packages/KappeEditor }
+  KappeShelf: { path: Packages/KappeShelf }
+  KappeLibrary: { path: Packages/KappeLibrary }
+  KappeTools: { path: Packages/KappeTools }
+  KappeShortcuts: { path: Packages/KappeShortcuts }
+  KappeAI: { path: Packages/KappeAI }
+  KappeMCP: { path: Packages/KappeMCP }
+  KappeIntelligence: { path: Packages/KappeIntelligence }
+  # App updates (docs/02-architecture.md "Distribution").
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
+
+targets:
+  Kappe:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes:
+          - "Fonts/**"
+          - "Licenses/**"
+      # Folder references, so the files keep their subfolder inside Contents/Resources.
+      - path: App/Fonts
+        type: folder
+        buildPhase: resources
+      - path: App/Licenses
+        type: folder
+        buildPhase: resources
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleName: Kappe
+        CFBundleDisplayName: Kappe
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.productivity
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: "Kappe. GPL-3.0-or-later."
+        # Registers the bundled Geist fonts (Contents/Resources/Fonts) at launch.
+        ATSApplicationFontsPath: Fonts
+        # Sparkle updates. The private EdDSA key is only in the maintainer's login keychain
+        # (Sparkle generate_keys, account "kappe"); this is its public half.
+        SUFeedURL: https://kappe.pro/appcast.xml
+        SUPublicEDKey: StfJATzF5JQHet0y/v1l7F1G3HGOFFmYRtjzenQZuz0=
+        SUScheduledCheckInterval: 86400
+    entitlements:
+      path: App/Kappe.entitlements
+      properties:
+        # Hardened Runtime only loads frameworks signed by the same Apple team. "Kappe Development" is a
+        # self-made certificate without a team ID (decision 17), so Sparkle.framework, signed with it, would
+        # be refused at launch. Kappe embeds no other dynamic library.
+        com.apple.security.cs.disable-library-validation: true
+    # Signing: "Kappe Development" by name (Config/Signing.xcconfig); Config/Local.xcconfig, git-ignored,
+    # overrides it.
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.kappe.Kappe
+        PRODUCT_NAME: Kappe
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_APP_SANDBOX: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        COMBINE_HIDPI_IMAGES: YES
+        # FoundationModels only exists on newer macOS; weak-link it so Kappe still launches on macOS 14.
+        OTHER_LDFLAGS: ["-weak_framework", "FoundationModels"]
+        # The Sparkle signing script below changes files in the built product.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      # Sparkle's helpers (Autoupdate, Updater.app, the two XPC services) come signed ad hoc.
+      # Sign each one, inside out, with Kappe's identity and Hardened Runtime, before Xcode signs the app.
+      - name: Sign Sparkle helpers
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          if [ "${CODE_SIGNING_ALLOWED:-YES}" = "NO" ] || [ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then exit 0; fi
+          FW="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/Sparkle.framework"
+          [ -d "$FW" ] || { echo "error: Sparkle.framework is not embedded"; exit 1; }
+          sign() { /usr/bin/codesign --force --timestamp=none --options runtime --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$@"; }
+          sign "$FW/Versions/B/XPCServices/Installer.xpc"
+          sign --preserve-metadata=entitlements "$FW/Versions/B/XPCServices/Downloader.xpc"
+          sign "$FW/Versions/B/Autoupdate"
+          sign "$FW/Versions/B/Updater.app"
+          sign "$FW"
+    dependencies:
+      - package: KappeCore
+      - package: KappeCapture
+      - package: KappeVision
+      - package: KappeEditor
+      - package: KappeShelf
+      - package: KappeLibrary
+      - package: KappeTools
+      - package: KappeShortcuts
+      - package: KappeAI
+      - package: KappeIntelligence
+      - package: Sparkle
+      # kappe-mcp goes into Contents/MacOS next to the app's own executable, signed on copy.
+      - target: kappe-mcp
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+
+  # The Kappe connector for Claude (MCP over stdio). Read-only; see docs/02-architecture.md.
+  kappe-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: MCP/kappe-mcp
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: kappe-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: pro.kappe.Kappe.mcp
+        ENABLE_HARDENED_RUNTIME: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: KappeMCP

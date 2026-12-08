@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Code signing for Kappe and kappe-mcp (project.yml, configFiles). Every build signs with the self-made
+// certificate named "Kappe Development" (decision 17), made once by app/scripts/make-signing-cert.sh.
+// A stable identity keeps the Screen Recording permission across rebuilds.
+//
+// To sign with something else, create app/Config/Local.xcconfig (git-ignored) and set the identity there,
+// for example its fingerprint when two certificates share the name:
+//
+//     CODE_SIGN_IDENTITY = 0123456789ABCDEF0123456789ABCDEF01234567
+//
+// or "-" to sign ad hoc (macOS then asks for the permissions again after every build).
+
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Kappe Development
+DEVELOPMENT_TEAM =
+OTHER_CODE_SIGN_FLAGS = --timestamp=none
+
+// Xcode adds com.apple.security.get-task-allow (debugger attach) for a development identity such as this one.
+// Debug builds keep it; Release builds must not ship it.
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
+
+#include? "Local.xcconfig"
