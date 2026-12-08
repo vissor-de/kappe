@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Vissor
 
-"""Copies the shared header and footer of kappe.pro into every page.
+"""Copies the shared parts of kappe.pro (header, footer, call to action) into every page.
 
     app/scripts/sync-site-partials.py
 
-site/partials/header.html and footer.html are the originals. Each page in site/ holds a copy between
-<!-- partial:header --> and <!-- /partial:header --> (and the same for footer); this script replaces those
-copies and marks the page's own nav link with aria-current="page". The site itself has no build step:
+site/partials/header.html, footer.html and cta.html are the originals. Each page in site/ holds a copy between
+<!-- partial:header --> and <!-- /partial:header --> (and the same for footer and, where a page has one, the
+"Take your first screenshot" cta); this script replaces those copies and marks the page's own nav link with
+aria-current="page". The site itself has no build step:
 the pages in site/ are what Cloudflare Pages serves.
 """
 
@@ -17,7 +18,8 @@ import re
 import sys
 
 SITE = pathlib.Path(__file__).resolve().parents[2] / "site"
-PARTIALS = ("header", "footer")
+PARTIALS = ("header", "footer", "cta")
+REQUIRED = ("header", "footer")
 
 
 def page_path(page: pathlib.Path) -> str:
@@ -44,6 +46,8 @@ def main() -> int:
         for name, body in partials.items():
             pattern = re.compile(rf"(<!-- partial:{name} -->\n).*?(<!-- /partial:{name} -->)", re.S)
             if not pattern.search(new):
+                if name not in REQUIRED:
+                    continue
                 print(f"warning: {page.relative_to(SITE)} has no {name} markers", file=sys.stderr)
                 continue
             new = pattern.sub(lambda m: m.group(1) + mark_current(body, page_path(page)) + m.group(2), new)
