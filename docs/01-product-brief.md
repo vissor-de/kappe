@@ -99,6 +99,7 @@ Opens instantly from the Shelf or the Library. Fast, not a design tool.
 - Crop, with aspect presets and pixel-exact fields.
 - Background and padding for presentation shots.
 - **Smart redaction:** Kappe detects emails, phone numbers, API keys, tokens and similar secrets, and offers to cover them in one click.
+- **Cut out with layers:** a subject found with Click to cut out becomes its own layer. Behind it goes the screenshot as it was, the screenshot blurred by an amount, or a colour (None, White, Sand, Blush, Ink). Objects can sit in front of the subject or behind it. With a Colour background the subject can be moved and resized; with Original or Blur it stays in place, because the screenshot behind it still shows the subject there and Kappe cannot fill the hole it would leave. A Layers panel shows and hides every layer and reorders objects by dragging.
 - Edits are non-destructive: the original is kept, so any edit can be reopened and changed later.
 
 ### 7. Precision tools
@@ -119,7 +120,7 @@ When it turns on: Apple silicon (M1 or later), Apple Intelligence switched on in
 - **Automatic names:** every capture gets a real title ("Checkout flow, step 3") instead of a timestamp. The title is shown everywhere and, by default, used in the file name.
 - **Ask your library:** search in plain words ("the error from the billing page last week") on top of the normal text search.
 - **Smarter redaction:** finds names, addresses and customer data that pattern matching misses, added to the redaction suggestions.
-- **Click to cut out:** click an element in a screenshot (a button, a card, a photo) and Kappe isolates it on a transparent background.
+- **Click to cut out:** click an element in a screenshot (a button, a card, a photo) and Kappe finds the subject. Copy it or save it as its own capture on a transparent background, or lift it to its own layer in the editor (see Editor).
 - **Copy with description:** copies the image together with a short description, for tickets, alt text and AI chats.
 
 How it shows in the design: every Apple Intelligence feature carries the sparkles icon. Settings has an Intelligence tab that shows the status ("Ready on this Mac" or "Turns on by itself when this Mac has Apple Intelligence") and one switch per feature.

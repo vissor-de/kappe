@@ -119,7 +119,7 @@ Done 2026-12-07.
 
 Step 1 done 2026-12-07: service, automatic names and descriptions, Copy with description. S4 answered in code (04-decisions.md).
 Step 2 done 2026-12-07: Ask your library.
-Step 3 done 2026-12-07: Apple Intelligence redaction pass, cut out (edit schema 4).
+Step 3 done 2026-12-07: Apple Intelligence redaction pass, cut out (edit schema 4; lifted to layers in schema 5, see After v1).
 
 Done 2026-12-07.
 
@@ -174,4 +174,10 @@ Step 1 done 2026-12-08: release preparation, nothing published.
 ## After v1
 
 - kappe.pro website (domain owned).
+- [x] Cut out with layers (edit schema 5): Lift to layer, background Original, Blur or Colour, objects in front of or behind the subject, a Layers panel with show and hide and reordering, moving and resizing with a Colour background.
+
+Step 1 done 2026-12-08: the lift model and renderer (`SubjectLift`, `LiftBackground`, `behindCount`, schema 5; a schema 4 `cutout` becomes a lift on background None).
+Step 2 done 2026-12-08: the subject selected screen: the action bar next to the subject, the new Cut out inspector, Return lifts to a layer.
+Step 3 done 2026-12-08: the Layers panel: rows, eyes, Put Subject Back, Background, Blur amount, Colour swatches.
+Step 4 done 2026-12-08: moving and resizing with a Colour background, nudging, reordering by dragging, the panel scrolling as a whole, Delete puts the subject back.
 - Anything moved out of v1 by the spikes.

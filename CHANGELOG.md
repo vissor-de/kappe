@@ -2,6 +2,19 @@
 
 All notable changes to Kappe are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Kappe uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Cut out: Lift to layer. A selected subject becomes its own layer that you can move and resize, with objects in front of or behind it.
+- Background options for a lifted subject: Original, Blur with an amount, or Colour (None, White, Sand, Blush, Ink).
+- A Layers panel with show and hide for every layer, and reordering by dragging.
+
+### Changed
+
+- The Cut out panel: the action bar sits next to the subject, and the buttons no longer run off the panel's edge.
+- The app icon: the ring now sits exactly in the centre.
+
 ## [1.0.0] - 2026-12-08
 
 The first version.
@@ -32,4 +45,5 @@ The first version.
 - Runs on macOS 14 or later; the Apple Intelligence features need macOS 27. Free software under GPL-3.0-or-later.
 - No account, no analytics. The update check is the only network request.
 
+[Unreleased]: https://github.com/vissor-de/kappe/compare/v1.0.0...HEAD
 [1.0.0]: https://github.com/vissor-de/kappe/releases/tag/v1.0.0
