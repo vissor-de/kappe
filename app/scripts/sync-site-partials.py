@@ -23,10 +23,13 @@ REQUIRED = ("header", "footer")
 
 
 def page_path(page: pathlib.Path) -> str:
-    """The URL path a page is served at: index.html is "/", features/index.html or features.html is "/features"."""
+    """The URL a page's links use: index.html is "/", features/index.html is "/features/".
+
+    Pages live in folders and every internal link ends in a slash, so Cloudflare Pages serves them without a redirect.
+    """
     rel = page.relative_to(SITE).with_suffix("")
     parts = [p for p in rel.parts if p != "index"]
-    return "/" + "/".join(parts)
+    return "/" + "".join(p + "/" for p in parts)
 
 
 def mark_current(html: str, path: str) -> str:
