@@ -290,7 +290,7 @@ input { font-family: inherit; }
 .ask-send { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 9px; background: var(--ink); color: var(--on-ink); }
 @media (max-width: 899px) {
   .ask-stage { flex-direction: column; }
-  .ask-captures { width: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(2px, calc(2px + (100vw - 390px) * 0.03), 16px); }
+  .ask-captures { width: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, calc(8px + (100vw - 390px) * 0.016), 16px); }
   .ask-card { gap: 0; padding: 6px; border-radius: 12px; }
   .ask-card figcaption { display: none; }
   .fit-thumb { --fh: 179.45; border-radius: 6px; }

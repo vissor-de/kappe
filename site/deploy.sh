@@ -63,9 +63,11 @@ PY
 STALE="$(find "$SITE/download" -name 'Kappe-*.dmg' ! -name "$DMG" -print)"
 [[ -z "$STALE" ]] || echo "Note: older DMGs in site/download are deployed too: $STALE"
 
-# Deploy a copy without this script and other files that are not part of the site.
+# Deploy a copy without this script, the functions and other files that are not static pages.
 STAGE="$(mktemp -d -t kappe-site)"
 trap 'rm -rf "$STAGE"' EXIT
-rsync -a --exclude 'deploy.sh' --exclude '.DS_Store' "$SITE/" "$STAGE/site/"
+rsync -a --exclude 'deploy.sh' --exclude 'functions' --exclude '.DS_Store' "$SITE/" "$STAGE/site/"
+# Pages Functions (the www to apex redirect) are read from ./functions next to the deployed folder, not from inside it.
+rsync -a --exclude '.DS_Store' "$SITE/functions/" "$STAGE/functions/"
 cd "$STAGE"
 npx wrangler pages deploy site --project-name kappe --branch main
