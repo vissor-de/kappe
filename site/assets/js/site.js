@@ -1,4 +1,4 @@
-// kappe.pro: theme switch, mobile menu, and scaling the product shots. No libraries.
+// kappe.pro: theme switch, mobile menu, scaling the product shots, copy buttons. No libraries.
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -87,6 +87,24 @@
     });
   }
 
+  // Copy buttons (the Claude page's command): copy the text, show a check for a moment.
+  function setUpCopy() {
+    document.querySelectorAll("[data-copy]").forEach(function (button) {
+      var label = button.getAttribute("aria-label");
+      button.addEventListener("click", function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(button.dataset.copy).then(function () {
+          button.classList.add("is-copied");
+          button.setAttribute("aria-label", "Copied");
+          setTimeout(function () {
+            button.classList.remove("is-copied");
+            button.setAttribute("aria-label", label);
+          }, 1600);
+        });
+      });
+    });
+  }
+
   function start() {
     applyTheme(savedTheme());
     document.querySelectorAll("[data-theme-choice]").forEach(function (button) {
@@ -94,6 +112,7 @@
     });
     setUpFits();
     setUpMenu();
+    setUpCopy();
   }
 
   if (document.readyState === "loading") {

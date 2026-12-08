@@ -248,6 +248,33 @@ input { font-family: inherit; }
 .tile { display: flex; flex-direction: column; gap: 14px; margin: 0; }
 .tile figcaption { font-size: 16px; font-weight: 600; color: var(--ink); }
 
+/* ---------- Claude ---------- */
+.split-center { display: flex; justify-content: center; }
+.chat { box-sizing: border-box; width: 100%; max-width: 560px; margin: 0; display: flex; flex-direction: column; gap: 16px; padding: 24px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); }
+.shot-settings { box-sizing: border-box; width: 100%; max-width: 600px; padding: clamp(28px, calc(28px + 5 * (100vw - 390px) / 1050), 33px); }
+.fit-settings { --fx: 0; --fy: 0; --fw: 760; --fh: 777; border-radius: clamp(7px, calc(7px + 1 * (100vw - 390px) / 1050), 8px); }
+.command { display: flex; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 14px; background: var(--surface-3); border: 1px solid var(--line); overflow: hidden; }
+.command code { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.copy { margin: -6px; padding: 6px; border: 0; border-radius: 8px; background: none; display: inline-flex; color: var(--muted); }
+.copy:hover { color: var(--ink); }
+.copy .copied, .copy.is-copied svg { display: none; }
+.copy.is-copied .copied { display: inline; }
+
+/* ---------- Download ---------- */
+.actions-hero { margin-top: 8px; }
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin: 0; padding: 0; list-style: none; }
+.steps li { display: flex; flex-direction: column; gap: 12px; padding-top: 24px; border-top: 1px solid var(--line); }
+.step-number { font-size: clamp(34px, calc(34px + 22 * (100vw - 390px) / 1050), 56px); line-height: clamp(38px, calc(38px + 22 * (100vw - 390px) / 1050), 60px); font-weight: 600; letter-spacing: -0.03em; color: var(--ink); }
+.steps strong { margin-top: 12px; font-size: 19px; font-weight: 600; color: var(--ink); }
+.steps li > span:last-child { font-size: 16px; line-height: 25px; color: var(--muted); }
+@media (max-width: 767px) {
+  .steps { grid-template-columns: minmax(0, 1fr); }
+}
+.specs { box-sizing: border-box; width: 100%; margin: 0; display: flex; flex-direction: column; gap: 12px; padding: 28px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); }
+.specs > div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; font-size: 15px; }
+.specs dt { color: var(--muted); }
+.specs dd { margin: 0; color: var(--ink); font-weight: 500; text-align: right; }
+
 /* ---------- Privacy (home) ---------- */
 .files { box-sizing: border-box; width: 100%; display: flex; flex-direction: column; padding: 12px 28px; border-radius: 20px; background: var(--surface-3); border: 1px solid var(--line); }
 
