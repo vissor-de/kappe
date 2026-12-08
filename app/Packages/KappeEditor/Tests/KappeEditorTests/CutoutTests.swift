@@ -466,3 +466,186 @@ private let red: [UInt8] = [255, 51, 51, 255], blue: [UInt8] = [51, 51, 255, 255
         #expect(model.document.lift?.background == .blur(amount: 35))
     }
 }
+
+@Suite struct LiftEditingTests {
+    private func lift() throws -> SubjectLift {
+        SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), background: .colour(nil))
+    }
+
+    private func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 0.001 && abs(a.y - b.y) < 0.001 }
+
+    @Test func cornersScaleAroundTheOppositeCorner() throws {
+        let start = try lift()
+        let box = start.placedBounds(scale: 1)
+        // Drag the bottom-right corner outward along the diagonal by the box's own size: twice as big.
+        let next = start.resized(.bottomRight, by: CGVector(dx: box.width, dy: box.height), scale: 1)
+        #expect(abs(next.scale - 2) < 0.001)
+        let placed = next.placedBounds(scale: 1)
+        #expect(near(CGPoint(x: placed.minX, y: placed.minY), CGPoint(x: box.minX, y: box.minY)))
+        #expect(abs(placed.width - box.width * 2) < 0.001)
+        // The top-left corner inward: the bottom-right stays put.
+        let smaller = start.resized(.topLeft, by: CGVector(dx: box.width / 2, dy: box.height / 2), scale: 1)
+        #expect(abs(smaller.scale - 0.5) < 0.001)
+        let s = smaller.placedBounds(scale: 1)
+        #expect(near(CGPoint(x: s.maxX, y: s.maxY), CGPoint(x: box.maxX, y: box.maxY)))
+    }
+
+    @Test func edgesScaleAroundTheOppositeEdgesMidpoint() throws {
+        let start = try lift()
+        let box = start.placedBounds(scale: 1)
+        let next = start.resized(.right, by: CGVector(dx: box.width, dy: 50), scale: 1)   // the y movement is ignored
+        #expect(abs(next.scale - 2) < 0.001)
+        let placed = next.placedBounds(scale: 1)
+        #expect(near(CGPoint(x: placed.minX, y: placed.midY), CGPoint(x: box.minX, y: box.midY)))
+        let up = start.resized(.top, by: CGVector(dx: 0, dy: -box.height), scale: 1)
+        let u = up.placedBounds(scale: 1)
+        #expect(near(CGPoint(x: u.midX, y: u.maxY), CGPoint(x: box.midX, y: box.maxY)))
+    }
+
+    @Test func resizingIsClamped() throws {
+        let start = try lift()
+        let box = start.placedBounds(scale: 1)
+        let tiny = start.resized(.bottomRight, by: CGVector(dx: -box.width * 5, dy: -box.height * 5), scale: 1)
+        #expect(tiny.scale == 0.1)
+        let t = tiny.placedBounds(scale: 1)
+        #expect(near(CGPoint(x: t.minX, y: t.minY), CGPoint(x: box.minX, y: box.minY)))
+        let huge = start.resized(.left, by: CGVector(dx: -box.width * 20, dy: 0), scale: 1)
+        #expect(huge.scale == 8)
+    }
+
+    @Test func handlesAreFoundNearTheirPoints() throws {
+        let start = try lift()
+        let points = start.handlePoints(scale: 1, outset: 2)
+        let corner = try #require(points[.topRight])
+        #expect(start.handle(at: CGPoint(x: corner.x + 1, y: corner.y - 1), scale: 1, outset: 2, tolerance: 4) == .topRight)
+        #expect(start.handle(at: CGPoint(x: 0, y: 0), scale: 1, outset: 2, tolerance: 4) == nil)
+    }
+}
+
+@Suite struct LayerReorderTests {
+    /// Front to back: arrow, Subject, text, Background; the blur area is an effect and not listed.
+    private func document() throws -> (EditDocument, Annotation, Annotation, Annotation) {
+        let text = Annotation(kind: .text, start: CGPoint(x: 2, y: 2), end: CGPoint(x: 2, y: 2), text: "Halde")
+        let blur = Annotation(kind: .blur, start: .zero, end: CGPoint(x: 10, y: 10))
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0, y: 25), end: CGPoint(x: 8, y: 28))
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1, annotations: [blur, text, arrow])
+        doc.lift = SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), background: .colour(nil),
+                               behindCount: 2)
+        return (doc, text, blur, arrow)
+    }
+
+    @Test func frontToBehind() throws {
+        let (doc, text, blur, arrow) = try document()
+        let moved = LayerList.move(arrow.id, toGap: 3, in: doc)   // just above Background
+        #expect(LayerList.rows(moved).map(\.name) == ["Subject", "Halde", "Arrow", "Background"])
+        #expect(moved.annotations.map(\.id) == [blur.id, arrow.id, text.id])
+        #expect(moved.lift?.behindCount == 3)
+    }
+
+    @Test func behindToFront() throws {
+        let (doc, text, blur, arrow) = try document()
+        let moved = LayerList.move(text.id, toGap: 0, in: doc)
+        #expect(LayerList.rows(moved).map(\.name) == ["Halde", "Arrow", "Subject", "Background"])
+        #expect(moved.annotations.map(\.id) == [blur.id, arrow.id, text.id])
+        #expect(moved.lift?.behindCount == 1)
+    }
+
+    @Test func nothingGoesBelowBackgroundAndNoOpsChangeNothing() throws {
+        let (doc, text, _, arrow) = try document()
+        let low = LayerList.move(arrow.id, toGap: 99, in: doc)
+        #expect(LayerList.rows(low).last?.name == "Background")
+        #expect(LayerList.rows(low).map(\.name) == ["Subject", "Halde", "Arrow", "Background"])
+        #expect(LayerList.move(arrow.id, toGap: 0, in: doc) == doc)
+        #expect(LayerList.move(arrow.id, toGap: 1, in: doc) == doc)
+        #expect(LayerList.move(text.id, toGap: 3, in: doc) == doc)
+    }
+}
+
+@MainActor
+@Suite struct LiftEditingModelTests {
+    private func model(_ background: LiftBackground = .colour(nil)) throws -> EditorModel {
+        let arrow = Annotation(kind: .arrow, start: CGPoint(x: 0, y: 25), end: CGPoint(x: 8, y: 28))
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1, annotations: [arrow])
+        doc.lift = SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask())), background: background)
+        return EditorModel(document: doc)
+    }
+
+    @Test func aDragIsOneUndoStep() throws {
+        let model = try model()
+        let before = model.document
+        let start = try #require(model.document.lift)
+        model.beginGesture()
+        for dx in 1...5 {
+            var next = start
+            next.offset = CGPoint(x: CGFloat(dx), y: 0)
+            model.setLiftPlacement(next)
+        }
+        model.setLiftPlacement(start.resized(.bottomRight, by: CGVector(dx: 20, dy: 10), scale: 1))
+        model.endGesture()
+        #expect(model.document != before)
+        model.undo()
+        #expect(model.document == before)
+    }
+
+    @Test func placementNeedsAColourBackground() throws {
+        for background in [LiftBackground.original, .blur(amount: 60)] {
+            let model = try model(background)
+            let before = model.document
+            var moved = try #require(model.document.lift)
+            moved.offset = CGPoint(x: 9, y: 9)
+            moved.scale = 2
+            model.setLiftPlacement(moved)
+            model.nudgeLift(by: CGVector(dx: 1, dy: 0))
+            #expect(model.document == before)
+        }
+    }
+
+    @Test func nudgesWithinASecondMerge() throws {
+        let model = try model()
+        let before = model.document
+        let t = Date(timeIntervalSinceReferenceDate: 1000)
+        model.nudgeLift(by: CGVector(dx: 1, dy: 0), now: t)
+        model.nudgeLift(by: CGVector(dx: 10, dy: 0), now: t.addingTimeInterval(0.5))
+        model.nudgeLift(by: CGVector(dx: 0, dy: 1), now: t.addingTimeInterval(1.2))   // 0.7 s after the last
+        #expect(model.document.lift?.offset == CGPoint(x: 11, y: 1))
+        model.undo()
+        #expect(model.document == before)
+
+        // More than a second apart: separate steps.
+        model.nudgeLift(by: CGVector(dx: 1, dy: 0), now: t.addingTimeInterval(10))
+        model.nudgeLift(by: CGVector(dx: 1, dy: 0), now: t.addingTimeInterval(11.5))
+        model.undo()
+        #expect(model.document.lift?.offset == CGPoint(x: 1, y: 0))
+        model.undo()
+        #expect(model.document == before)
+
+        // Another change in between: separate steps too.
+        model.nudgeLift(by: CGVector(dx: 1, dy: 0), now: t.addingTimeInterval(20))
+        model.setHidden(try #require(model.document.annotations.first?.id), true)
+        model.nudgeLift(by: CGVector(dx: 1, dy: 0), now: t.addingTimeInterval(20.2))
+        model.undo()
+        #expect(model.document.lift?.offset == CGPoint(x: 1, y: 0))
+    }
+
+    @Test func aDropIsOneUndoStep() throws {
+        let model = try model()
+        let arrow = try #require(model.document.annotations.first?.id)
+        let before = model.document
+        model.moveLayer(arrow, toGap: 2)                 // behind the subject
+        #expect(model.document.lift?.behindCount == 1)
+        model.undo()
+        #expect(model.document == before)
+        model.moveLayer(arrow, toGap: 0)                 // already there: no step
+        #expect(!model.canUndo || model.document == before)
+    }
+
+    @Test func deletingTheSubjectPutsItBack() throws {
+        let model = try model()
+        model.selectSubject()
+        let before = model.document
+        model.removeLift()
+        #expect(model.document.lift == nil)
+        model.undo()
+        #expect(model.document == before)
+    }
+}

@@ -529,6 +529,36 @@ public final class EditorModel {
         }
     }
 
+    /// Moves or resizes the subject during a drag (inside `beginGesture`/`endGesture`, so the drag is one undo
+    /// step): its offset and scale become `placement`'s. Only with a Colour background.
+    public func setLiftPlacement(_ placement: SubjectLift) {
+        update { doc in
+            guard let lift = doc.lift, lift.background.allowsMoving else { return }
+            doc.lift?.offset = placement.offset
+            doc.lift?.scale = placement.scale
+        }
+    }
+
+    @ObservationIgnored private var lastNudge: (time: Date, revision: Int)?
+
+    /// Arrow keys: moves the subject by `delta`. A press is one undo step, but presses less than a second
+    /// apart (with nothing else changed in between) merge into the first one's. Only with a Colour background.
+    public func nudgeLift(by delta: CGVector, now: Date = Date()) {
+        guard let lift = document.lift, lift.background.allowsMoving else { return }
+        let offset = CGPoint(x: lift.offset.x + delta.dx, y: lift.offset.y + delta.dy)
+        if let last = lastNudge, last.revision == revision, now.timeIntervalSince(last.time) < 1 {
+            update { $0.lift?.offset = offset }
+        } else {
+            change { $0.lift?.offset = offset }
+        }
+        lastNudge = (now, revision)
+    }
+
+    /// The layer list: drops object `id` before row `gap` (see LayerList.move), one undo step.
+    public func moveLayer(_ id: UUID, toGap gap: Int) {
+        change { $0 = LayerList.move(id, toGap: gap, in: $0) }
+    }
+
     /// Resizes the subject around its centre (clamped to 0.1…8), one undo step. Only with a Colour background.
     public func scaleLift(to scale: Double) {
         change { doc in

@@ -210,9 +210,16 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
         case cropCorner(CropMath.Corner)
         case cropMove(last: CGPoint)
         case cropSpan(anchor: CGPoint)
+        /// The lifted subject, from where the mouse went down and the lift as it was then.
+        case liftMove(down: CGPoint, start: SubjectLift)
+        case liftResize(SubjectHandle, down: CGPoint, start: SubjectLift)
+        /// A drag on the subject while its background keeps it in place (Original, Blur).
+        case liftBlocked
     }
     private var drag: Drag?
     private var spaceDown = false
+    /// The pointer shows a hand or resize cursor for the lifted subject.
+    private var showsLiftCursor = false
     private var textField: LabelTextView?
 
     init(session: EditorSession) {
@@ -429,10 +436,18 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             return
         }
         if model.tool == .select {
-            // With a lifted subject: what is in front of it, its pixels, then what is behind it.
-            if model.document.lift != nil, case .subject? = model.hitLayer(p, tolerance: tolerance) {
-                model.selectSubject()   // moving and resizing it come with the next step
-                return
+            // With a lifted subject: its handles when it is selected, then what is in front of it, its pixels,
+            // then what is behind it.
+            if let lift = model.document.lift {
+                if let handle = liftHandle(at: p, lift: lift) {
+                    beginLiftDrag(lift, .liftResize(handle, down: p, start: lift))
+                    return
+                }
+                if case .subject? = model.hitLayer(p, tolerance: tolerance) {
+                    model.selectSubject()
+                    beginLiftDrag(lift, .liftMove(down: p, start: lift))
+                    return
+                }
             }
             if let hit {
                 if event.modifierFlags.contains(.shift) {
@@ -481,6 +496,15 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             drag = .cropMove(last: CGPoint(x: last.x + CGFloat(dx), y: last.y + CGFloat(dy)))
         case let .cropSpan(anchor):
             model.spanCrop(from: anchor, to: pixel(p))
+        case let .liftMove(down, start):
+            var next = start
+            next.offset = CGPoint(x: start.offset.x + p.x - down.x, y: start.offset.y + p.y - down.y)
+            model.setLiftPlacement(next)
+        case let .liftResize(handle, down, start):
+            model.setLiftPlacement(start.resized(handle, by: CGVector(dx: p.x - down.x, dy: p.y - down.y),
+                                                 scale: model.document.scale))
+        case .liftBlocked:
+            session.explainLiftStaysInPlace()
         case nil:
             break
         }
@@ -493,12 +517,78 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             // Steps keep the step tool for the next number; other tools too, the new object stays selected.
         case .move, .handle:
             model.endGesture()
+        case .liftMove, .liftResize:
+            model.endGesture()
+            drag = nil
+            updateLiftCursor(at: point(event))
         case .pan:
             (spaceDown ? NSCursor.openHand : NSCursor.arrow).set()
-        case .cropCorner, .cropMove, .cropSpan, nil:
+        case .cropCorner, .cropMove, .cropSpan, .liftBlocked, nil:
             break
         }
         drag = nil
+    }
+
+    // MARK: Lifted subject
+
+    /// A handle of the selected subject under `p` (image points). Hidden subjects have none.
+    private func liftHandle(at p: CGPoint, lift: SubjectLift) -> SubjectHandle? {
+        guard model.subjectSelected, !lift.subjectHidden else { return nil }
+        return lift.handle(at: p, scale: model.document.scale, outset: CutoutMetrics.selectionOffset / zoom,
+                           tolerance: CanvasMetrics.hitTolerance * 1.5 / zoom)
+    }
+
+    /// Moving and resizing need a Colour background (or None): Original and Blur keep the subject where it
+    /// was, since nothing could fill the hole it would leave.
+    private func beginLiftDrag(_ lift: SubjectLift, _ next: Drag) {
+        guard lift.background.allowsMoving else {
+            drag = .liftBlocked
+            return
+        }
+        model.beginGesture()
+        drag = next
+        if case .liftMove = next { NSCursor.closedHand.set() }
+    }
+
+    /// Open hand over a movable subject, resize cursors on its handles, the arrow elsewhere.
+    private func updateLiftCursor(at p: CGPoint) {
+        guard model.tool == .select, !spaceDown, drag == nil, let lift = model.document.lift,
+              lift.background.allowsMoving else {
+            if showsLiftCursor { NSCursor.arrow.set(); showsLiftCursor = false }
+            return
+        }
+        if let handle = liftHandle(at: p, lift: lift) {
+            Self.resizeCursor(handle).set()
+            showsLiftCursor = true
+        } else if case .subject? = model.hitLayer(p, tolerance: CanvasMetrics.hitTolerance / zoom) {
+            NSCursor.openHand.set()
+            showsLiftCursor = true
+        } else if showsLiftCursor {
+            NSCursor.arrow.set()
+            showsLiftCursor = false
+        }
+    }
+
+    static func resizeCursor(_ handle: SubjectHandle) -> NSCursor {
+        if #available(macOS 15.0, *) {
+            let position: NSCursor.FrameResizePosition = switch handle {
+            case .topLeft: .topLeft
+            case .top: .top
+            case .topRight: .topRight
+            case .right: .right
+            case .bottomRight: .bottomRight
+            case .bottom: .bottom
+            case .bottomLeft: .bottomLeft
+            case .left: .left
+            }
+            return NSCursor.frameResize(position: position, directions: .all)
+        }
+        // macOS 14 has no public diagonal resize cursor.
+        switch handle {
+        case .left, .right: return .resizeLeftRight
+        case .top, .bottom: return .resizeUpDown
+        default: return .crosshair
+        }
     }
 
     // MARK: Keys
@@ -550,8 +640,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             return
         }
         switch event.keyCode {
-        case 51, 117:   // Delete, forward Delete
-            model.deleteSelection()
+        case 51, 117:   // Delete, forward Delete; the selected subject goes back into the screenshot
+            if model.subjectSelected { model.removeLift() } else { model.deleteSelection() }
             return
         case 53:   // Escape
             if model.editingText != nil {
@@ -563,13 +653,18 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             }
             return
         case 123, 124, 125, 126:   // arrows nudge 1 pt, Shift 10 pt
-            guard !model.selection.isEmpty else { break }
+            guard !model.selection.isEmpty || model.subjectSelected else { break }
             let step: CGFloat = flags.contains(.shift) ? 10 : 1
             let v: CGVector = switch event.keyCode {
             case 123: CGVector(dx: -step, dy: 0)
             case 124: CGVector(dx: step, dy: 0)
             case 125: CGVector(dx: 0, dy: step)
             default: CGVector(dx: 0, dy: -step)
+            }
+            if model.subjectSelected {
+                // A run of presses less than a second apart is one undo step.
+                if model.document.lift?.background.allowsMoving == true { model.nudgeLift(by: v) } else { session.explainLiftStaysInPlace() }
+                return
             }
             model.change { doc in
                 for i in doc.annotations.indices where model.selection.contains(doc.annotations[i].id) { doc.annotations[i].offset(by: v) }
@@ -673,7 +768,7 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if isCuttingOut { session.cutout.hover(at: point(event)) }
+        if isCuttingOut { session.cutout.hover(at: point(event)) } else { updateLiftCursor(at: point(event)) }
         super.mouseMoved(with: event)
     }
 

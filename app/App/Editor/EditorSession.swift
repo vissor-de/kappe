@@ -69,6 +69,15 @@ final class EditorSession {
         cutout.save(as: capture, title: title, screen: canvas?.window?.screen)
     }
 
+    /// Original and Blur keep a lifted subject in place: the first try to move it in this editor window says so.
+    @ObservationIgnored private var explainedLiftStaysInPlace = false
+
+    func explainLiftStaysInPlace() {
+        guard !explainedLiftStaysInPlace else { return }
+        explainedLiftStaysInPlace = true
+        CaptureToast.shared.info("Switch the background to Colour to move the subject.", on: canvas?.window?.screen)
+    }
+
     func saveSubject() {
         cutout.saveSubject(as: capture, title: title, screen: canvas?.window?.screen)
     }

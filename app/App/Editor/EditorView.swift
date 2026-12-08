@@ -288,6 +288,12 @@ private struct EditorInspector: View {
     var model: EditorModel { session.model }
     var review: RedactionReview { session.redaction }
 
+    /// A lifted subject: the Layers panel with the Select tool while the subject or nothing is selected.
+    private var showsLayers: Bool {
+        !model.isCropping && model.tool == .select && !review.showsReview && model.document.lift != nil
+            && model.selection.isEmpty
+    }
+
     var body: some View {
         Group {
             if model.isCropping {
@@ -296,14 +302,14 @@ private struct EditorInspector: View {
                 CutoutInspector(session: session, cutout: session.cutout)
             } else if review.showsReview {
                 RedactionInspector(review: review)
-            } else if model.tool == .select, model.document.lift != nil, model.selection.isEmpty {
-                // A lifted subject: the Layers panel while the subject or nothing is selected.
+            } else if showsLayers {
                 LayersInspector(session: session)
             } else {
                 objectInspector
             }
         }
-        .padding(20)
+        // The Layers panel scrolls as a whole when it is taller than the window, padding included.
+        .padding(showsLayers ? 0 : 20)
         .frame(width: EditorStyle.inspectorWidth, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.win)

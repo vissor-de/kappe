@@ -23,10 +23,14 @@ enum LayersMetrics {
     static let thumbnailInset: CGFloat = 3
     static let textGap: CGFloat = 10
     static let eye: CGFloat = 15
-    /// Colour: 24 pt swatches, 6 pt corners, in 30 pt cells 6 pt apart; the selected cell's ring is 1.5 pt.
+    /// Reordering: the drop line, 2 pt in the ring colour, centred in the gap between two rows.
+    static let dropLine: CGFloat = 2
+    /// Row plus gap: where each row starts.
+    static var rowPitch: CGFloat { rowHeight + rowGap }
+    /// Colour: 24 pt swatches, 6 pt corners, 3 pt padding, a 1.5 pt ring outside it: 33 pt cells, 6 pt apart.
     static let swatch: CGFloat = 24
     static let swatchRadius: CGFloat = 6
-    static let swatchCell: CGFloat = 30
+    static let swatchPadding: CGFloat = 3
     static let swatchGap: CGFloat = 6
     static let swatchRing: CGFloat = 1.5
     static let swatchRingRadius: CGFloat = 9
@@ -46,35 +50,48 @@ struct LayersInspector: View {
 
     var body: some View {
         if let lift = model.document.lift {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("Layers")
-                    .font(.custom("Geist-SemiBold", fixedSize: 15))
-                    .foregroundStyle(Theme.ink)
-                    .frame(height: 20)
-                layerList(lift)
-                    .layoutPriority(1)
-                InspectorGroup("Background") {
-                    InspectorSegmented(options: [(EditorModel.LiftBackgroundKind.original, "Original"), (.blur, "Blur"),
-                                                 (.colour, "Colour")],
-                                       selection: kind(lift.background)) { model.setLiftBackgroundKind($0) }
+            // When everything fits, the buttons are pinned to the bottom; when it does not, the whole panel
+            // (padding and buttons included) scrolls as one. The layer list itself never scrolls.
+            ViewThatFits(in: .vertical) {
+                content(lift, pinned: true)
+                    .padding(20)
+                ScrollView(.vertical) {
+                    content(lift, pinned: false)
+                        .padding(20)
                 }
-                switch lift.background {
-                case .original:
-                    EmptyView()
-                case .blur(let amount):
-                    InspectorGroup("Blur") { BlurAmountSlider(model: model, amount: amount) }
-                case .colour(let colour):
-                    InspectorGroup("Colour") { colours(selected: colour) }
-                }
-                VStack(spacing: 8) {
-                    Button { session.cutout.copySubject() } label: { IconLabel(title: "Copy subject only", icon: "copy") }
-                        .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
-                    Button { session.saveSubject() } label: { IconLabel(title: "Save subject as capture", icon: "download") }
-                        .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
+    }
+
+    private func content(_ lift: SubjectLift, pinned: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Layers")
+                .font(.custom("Geist-SemiBold", fixedSize: 15))
+                .foregroundStyle(Theme.ink)
+                .frame(height: 20)
+            LayerListView(session: session, lift: lift)
+            InspectorGroup("Background") {
+                InspectorSegmented(options: [(EditorModel.LiftBackgroundKind.original, "Original"), (.blur, "Blur"),
+                                             (.colour, "Colour")],
+                                   selection: kind(lift.background)) { model.setLiftBackgroundKind($0) }
+            }
+            switch lift.background {
+            case .original:
+                EmptyView()
+            case .blur(let amount):
+                InspectorGroup("Blur") { BlurAmountSlider(model: model, amount: amount) }
+            case .colour(let colour):
+                InspectorGroup("Colour") { colours(selected: colour) }
+            }
+            VStack(spacing: 8) {
+                Button { session.cutout.copySubject() } label: { IconLabel(title: "Copy subject only", icon: "copy") }
+                    .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
+                Button { session.saveSubject() } label: { IconLabel(title: "Save subject as capture", icon: "download") }
+                    .buttonStyle(EditorSecondaryButtonStyle(fullWidth: true))
+            }
+            .frame(maxHeight: pinned ? .infinity : nil, alignment: .bottom)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func kind(_ background: LiftBackground) -> EditorModel.LiftBackgroundKind {
@@ -82,31 +99,6 @@ struct LayersInspector: View {
         case .original: .original
         case .blur: .blur
         case .colour: .colour
-        }
-    }
-
-    // MARK: Rows
-
-    /// As tall as its rows; it scrolls when the panel has less room than that.
-    private func layerList(_ lift: SubjectLift) -> some View {
-        let rows = LayerList.rows(model.document)
-        let height = CGFloat(rows.count) * LayersMetrics.rowHeight + CGFloat(max(0, rows.count - 1)) * LayersMetrics.rowGap
-        return ScrollView(.vertical) {
-            VStack(spacing: LayersMetrics.rowGap) {
-                ForEach(rows) { row in
-                    LayerRowView(row: row, selected: isSelected(row), session: session, lift: lift)
-                }
-            }
-        }
-        .scrollIndicators(.automatic)
-        .frame(minHeight: min(height, LayersMetrics.rowHeight), maxHeight: height)
-    }
-
-    private func isSelected(_ row: LayerRow) -> Bool {
-        switch row.kind {
-        case .subject: model.subjectSelected
-        case .object(let id, _): model.selection.contains(id)
-        case .background: false
         }
     }
 
@@ -121,24 +113,25 @@ struct LayersInspector: View {
         }
     }
 
+    /// Cutout-colour-light.html: a 24 pt swatch (1 pt Line border, 6 pt corners) in 3 pt of padding, inside a
+    /// 1.5 pt ring (transparent unless selected, 9 pt corners): 33 pt cells, 6 pt apart.
     private func swatch(_ colour: LiftColour?, selected: Bool) -> some View {
         let name = colour?.name ?? "None"
         let shape = RoundedRectangle(cornerRadius: LayersMetrics.swatchRadius, style: .continuous)
         return Button { model.setLiftBackground(.colour(colour)) } label: {
-            ZStack {
-                RoundedRectangle(cornerRadius: LayersMetrics.swatchRingRadius, style: .continuous)
-                    .strokeBorder(selected ? Theme.ring : .clear, lineWidth: LayersMetrics.swatchRing)
-                Group {
-                    if let colour {
-                        shape.fill(Color(cgColor: Self.cgColor(colour.hex)))
-                    } else {
-                        Checkerboard(size: LayersMetrics.thumbnailCheck).clipShape(shape)
-                    }
+            Group {
+                if let colour {
+                    shape.fill(Color(cgColor: Self.cgColor(colour.hex)))
+                } else {
+                    Checkerboard(size: LayersMetrics.thumbnailCheck).clipShape(shape)
                 }
-                .frame(width: LayersMetrics.swatch, height: LayersMetrics.swatch)
-                .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
             }
-            .frame(width: LayersMetrics.swatchCell, height: LayersMetrics.swatchCell)
+            .frame(width: LayersMetrics.swatch, height: LayersMetrics.swatch)
+            .overlay(shape.strokeBorder(Theme.line, lineWidth: 1))
+            .padding(LayersMetrics.swatchPadding)
+            .padding(LayersMetrics.swatchRing)
+            .overlay(RoundedRectangle(cornerRadius: LayersMetrics.swatchRingRadius, style: .continuous)
+                .strokeBorder(selected ? Theme.ring : .clear, lineWidth: LayersMetrics.swatchRing))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -150,6 +143,81 @@ struct LayersInspector: View {
     static func cgColor(_ hex: UInt32) -> CGColor {
         CGColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+}
+
+/// The rows, as tall as they are (the panel scrolls as a whole, never the list). Object rows can be dragged
+/// up or down: above the Subject row puts the object in front of the subject, below it behind. A 2 pt line
+/// in the ring colour shows where it goes; nothing goes below Background. One drop is one undo step.
+private struct LayerListView: View {
+    let session: EditorSession
+    let lift: SubjectLift
+    @State private var dragging: UUID?
+    @State private var dropGap: Int?
+    private var model: EditorModel { session.model }
+
+    var body: some View {
+        let rows = LayerList.rows(model.document)
+        VStack(spacing: LayersMetrics.rowGap) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                LayerRowView(row: row, selected: isSelected(row), session: session, lift: lift)
+                    .opacity(isDragged(row) ? 0.5 : 1)
+                    .gesture(reorder(row, rows: rows), including: isObject(row) ? .all : .subviews)
+            }
+        }
+        .coordinateSpace(name: Self.space)
+        .overlay(alignment: .topLeading) {
+            if let gap = dropGap {
+                Capsule()
+                    .fill(Theme.ring)
+                    .frame(height: LayersMetrics.dropLine)
+                    .offset(y: CGFloat(gap) * LayersMetrics.rowPitch - LayersMetrics.rowGap / 2 - LayersMetrics.dropLine / 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private static let space = "layers"
+
+    private func isObject(_ row: LayerRow) -> Bool {
+        if case .object = row.kind { return true }
+        return false
+    }
+
+    private func isDragged(_ row: LayerRow) -> Bool {
+        if case .object(let id, _) = row.kind { return id == dragging }
+        return false
+    }
+
+    private func isSelected(_ row: LayerRow) -> Bool {
+        switch row.kind {
+        case .subject: model.subjectSelected
+        case .object(let id, _): model.selection.contains(id)
+        case .background: false
+        }
+    }
+
+    private func reorder(_ row: LayerRow, rows: [LayerRow]) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                guard case .object(let id, _) = row.kind else { return }
+                dragging = id
+                dropGap = Self.gap(at: value.location.y, rows: rows.count)
+            }
+            .onEnded { value in
+                defer {
+                    dragging = nil
+                    dropGap = nil
+                }
+                guard case .object(let id, _) = row.kind else { return }
+                model.moveLayer(id, toGap: Self.gap(at: value.location.y, rows: rows.count))
+            }
+    }
+
+    /// The gap nearest `y` in the list: 0 above the first row … `rows - 1` just above Background.
+    static func gap(at y: CGFloat, rows: Int) -> Int {
+        let gap = Int((y / LayersMetrics.rowPitch).rounded())
+        return min(max(gap, 0), max(0, rows - 1))
     }
 }
 
