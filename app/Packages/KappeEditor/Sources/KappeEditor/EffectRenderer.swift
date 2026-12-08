@@ -78,3 +78,65 @@ final class EffectCache: @unchecked Sendable {
         while order.count > Self.limit { items[order.removeFirst()] = nil }
     }
 }
+
+/// The Blur background of a lifted subject: the original with its blur and pixelate areas, blurred as a
+/// whole (Gaussian, `points` sigma in image points), the original's size. Cached, so the canvas does not
+/// recompute it while nothing it depends on changes.
+enum LiftBlur {
+    struct Key: Hashable {
+        let image: ObjectIdentifier
+        let points: Double
+        let effects: [Effect]
+
+        struct Effect: Hashable {
+            let kind: Annotation.Kind
+            let strength: EffectStrength?
+            let x, y, w, h: Double
+        }
+    }
+
+    private final class Cache: @unchecked Sendable {
+        let lock = NSLock()
+        var items: [(Key, CGImage)] = []
+        static let limit = 2
+    }
+
+    private static let cache = Cache()
+
+    static func image(_ document: EditDocument, image: CGImage, points: Double) -> CGImage? {
+        let effects = document.annotations.filter { $0.kind == .blur || $0.kind == .pixelate }
+        let key = Key(image: ObjectIdentifier(image), points: points, effects: effects.map {
+            Key.Effect(kind: $0.kind, strength: $0.strength, x: $0.rect.minX, y: $0.rect.minY, w: $0.rect.width, h: $0.rect.height)
+        })
+        cache.lock.lock()
+        if let hit = cache.items.first(where: { $0.0 == key })?.1 { cache.lock.unlock(); return hit }
+        cache.lock.unlock()
+
+        let w = image.width, h = image.height
+        let space = image.colorSpace?.model == .rgb ? image.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
+        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // Image points, top-left origin, as EditRenderer draws.
+        let sx = CGFloat(w) / max(1, document.imageSize.width), sy = CGFloat(h) / max(1, document.imageSize.height)
+        ctx.translateBy(x: 0, y: CGFloat(h))
+        ctx.scaleBy(x: sx, y: -sy)
+        EditRenderer.drawPixels(document, image: image, in: ctx)
+        guard let flat = ctx.makeImage() else { return nil }
+        let result: CGImage
+        if points <= 0 {
+            result = flat
+        } else {
+            let source = CIImage(cgImage: flat, options: [.colorSpace: NSNull()])
+            // Beyond the image the edge repeats, so the edges do not fade to transparent.
+            let blurred = source.clampedToExtent().applyingGaussianBlur(sigma: points * Double(sx)).cropped(to: source.extent)
+            guard let cg = EffectRenderer.context.createCGImage(blurred, from: source.extent, format: .RGBA8, colorSpace: space)
+            else { return nil }
+            result = cg
+        }
+        cache.lock.lock()
+        cache.items.append((key, result))
+        if cache.items.count > Cache.limit { cache.items.removeFirst(cache.items.count - Cache.limit) }
+        cache.lock.unlock()
+        return result
+    }
+}

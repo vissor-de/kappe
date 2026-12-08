@@ -241,10 +241,10 @@ public struct EditStorage: Sendable {
         return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCache: true] as CFDictionary)
     }
 
-    /// JPEG has no transparency: padding without a background, or a removed background, would turn black,
-    /// so it gets Light.
+    /// JPEG has no transparency: padding without a background, or a lifted subject on background None,
+    /// would turn black, so it gets Light. PNG keeps them transparent.
     public static func forOutput(_ document: EditDocument, type: UTType) -> EditDocument {
-        guard type != .png, document.presentation.padding > 0 || document.cutout != nil,
+        guard type != .png, document.presentation.padding > 0 || document.lift?.background == .colour(nil),
               document.presentation.background == .none else { return document }
         var doc = document
         doc.presentation.background = .light

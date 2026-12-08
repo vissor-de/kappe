@@ -10,8 +10,9 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// Bumped when the JSON layout changes; older files are migrated on load.
     /// 1: annotations. 2: blur and pixelate objects, crop, presentation (background and padding).
     /// 3: smart redaction: dismissed suggestions, solid objects, the suggestion an object hides.
-    /// 4: cut out: the Remove background mask.
-    public static let currentSchema = 4
+    /// 4: cut out: the Remove background mask (`cutout`).
+    /// 5: lift to layer: `lift` (mask, offset, scale, background, objects behind) replaces `cutout`.
+    public static let currentSchema = 5
 
     public var schema: Int
     /// The original image in points.
@@ -28,12 +29,13 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// Smart redaction suggestions the user dismissed (their fingerprints, never the text), sorted.
     /// They are not offered again for this capture.
     public var dismissedRedactions: [String]
-    /// Remove background (cut out): the image is drawn through this mask. nil: the whole image.
-    public var cutout: CutoutMask?
+    /// Lift to layer (cut out): the subject as its own layer, with a background where it was. nil: no layer,
+    /// the image is drawn as it is.
+    public var lift: SubjectLift?
 
     public init(imageWidth: Double, imageHeight: Double, scale: Double, annotations: [Annotation] = [],
                 crop: PixelRect? = nil, presentation: Presentation = Presentation(), dismissedRedactions: [String] = [],
-                cutout: CutoutMask? = nil) {
+                lift: SubjectLift? = nil) {
         schema = Self.currentSchema
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
@@ -42,15 +44,16 @@ public struct EditDocument: Codable, Equatable, Sendable {
         self.crop = crop
         self.presentation = presentation
         self.dismissedRedactions = Array(Set(dismissedRedactions)).sorted()
-        self.cutout = cutout
+        self.lift = lift
     }
 
+    /// `cutout` is only read, from schema 4 files (see `migrated`).
     private enum CodingKeys: String, CodingKey {
-        case schema, imageWidth, imageHeight, scale, annotations, crop, presentation, dismissedRedactions, cutout
+        case schema, imageWidth, imageHeight, scale, annotations, crop, presentation, dismissedRedactions, lift, cutout
     }
 
     /// Version 1 files have no crop and no presentation, version 2 files no dismissals, version 3 files no
-    /// cutout: they decode with none (see `migrated`).
+    /// cutout, version 4 files a `cutout` mask instead of a lift: see `migrated`.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         schema = try c.decode(Int.self, forKey: .schema)
@@ -61,12 +64,32 @@ public struct EditDocument: Codable, Equatable, Sendable {
         crop = try c.decodeIfPresent(PixelRect.self, forKey: .crop)
         presentation = try c.decodeIfPresent(Presentation.self, forKey: .presentation) ?? Presentation()
         dismissedRedactions = try c.decodeIfPresent([String].self, forKey: .dismissedRedactions) ?? []
-        cutout = try c.decodeIfPresent(CutoutMask.self, forKey: .cutout)
+        lift = try c.decodeIfPresent(SubjectLift.self, forKey: .lift)
+        // Schema 4: Remove background kept the subject on a transparent background, in place.
+        if schema < 5, lift == nil, let cutout = try c.decodeIfPresent(CutoutMask.self, forKey: .cutout) {
+            lift = SubjectLift(mask: cutout, background: .colour(nil))
+        }
     }
 
-    /// Nothing changed: no objects, no crop, no background or padding, no removed background. Saving this
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(schema, forKey: .schema)
+        try c.encode(imageWidth, forKey: .imageWidth)
+        try c.encode(imageHeight, forKey: .imageHeight)
+        try c.encode(scale, forKey: .scale)
+        try c.encode(annotations, forKey: .annotations)
+        try c.encodeIfPresent(crop, forKey: .crop)
+        try c.encode(presentation, forKey: .presentation)
+        try c.encode(dismissedRedactions, forKey: .dismissedRedactions)
+        try c.encodeIfPresent(lift, forKey: .lift)
+    }
+
+    /// Nothing changed: no objects, no crop, no background or padding, no lifted subject. Saving this
     /// reverts the image (dismissed suggestions are kept, see EditStorage.save).
-    public var isUnedited: Bool { annotations.isEmpty && crop == nil && presentation == Presentation() && cutout == nil }
+    public var isUnedited: Bool { annotations.isEmpty && crop == nil && presentation == Presentation() && lift == nil }
+
+    /// The annotations drawn behind the lifted subject: the lift's count, kept within `annotations`. 0 without a lift.
+    public var behindCount: Int { min(max(0, lift?.behindCount ?? 0), annotations.count) }
 
     public var imageSize: CGSize { CGSize(width: imageWidth, height: imageHeight) }
     public var pixelSize: CGSize { CGSize(width: (imageWidth * scale).rounded(), height: (imageHeight * scale).rounded()) }
@@ -99,6 +122,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     /// 1 → 2: no crop, no background, no padding; every version 1 object kind is unchanged.
     /// 2 → 3: no dismissed suggestions; objects keep their kinds and hide no suggestion.
     /// 3 → 4: no removed background; everything else unchanged.
+    /// 4 → 5: a `cutout` became a lift with that mask on background None, in place, nothing behind it
+    /// (done while decoding, which still reads `cutout`); everything else unchanged.
     public func migrated() -> EditDocument {
         var doc = self
         if doc.schema < 2 {
@@ -115,8 +140,17 @@ public struct EditDocument: Codable, Equatable, Sendable {
             doc.schema = 3
         }
         if doc.schema < 4 {
-            doc.cutout = nil
+            doc.lift = nil
             doc.schema = 4
+        }
+        if doc.schema < 5 {
+            if var lift = doc.lift {
+                lift.offset = .zero
+                lift.scale = 1
+                lift.behindCount = 0
+                doc.lift = lift
+            }
+            doc.schema = 5
         }
         return doc
     }
@@ -154,6 +188,8 @@ public struct EditDocument: Codable, Equatable, Sendable {
     }
 
     public mutating func delete(_ ids: Set<UUID>) {
+        let keptBehind = behindCount - annotations.prefix(behindCount).filter { ids.contains($0.id) }.count
+        lift?.behindCount = keptBehind
         annotations.removeAll { ids.contains($0.id) }
         renumberSteps()
     }
@@ -181,13 +217,18 @@ public struct EditDocument: Codable, Equatable, Sendable {
     public mutating func arrange(_ ids: Set<UUID>, _ arrange: Arrange) {
         let moving = annotations.filter { ids.contains($0.id) }
         guard !moving.isEmpty else { return }
+        // With a lifted subject, Bring to Front puts the objects in front of it and Send to Back behind it;
+        // the others keep their side. Forward and backward keep the count, so a step can cross the subject.
+        let stillBehind = behindCount - annotations.prefix(behindCount).filter { ids.contains($0.id) }.count
         switch arrange {
         case .front:
             annotations.removeAll { ids.contains($0.id) }
             annotations.append(contentsOf: moving)
+            lift?.behindCount = stillBehind
         case .back:
             annotations.removeAll { ids.contains($0.id) }
             annotations.insert(contentsOf: moving, at: 0)
+            lift?.behindCount = stillBehind + moving.count
         case .forward:
             for i in annotations.indices.reversed() where ids.contains(annotations[i].id) && i + 1 < annotations.count
                 && !ids.contains(annotations[i + 1].id) {

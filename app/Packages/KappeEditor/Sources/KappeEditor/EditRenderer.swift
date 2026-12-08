@@ -50,6 +50,8 @@ public enum EditRenderer {
 
     /// Draws into `context`, whose user space is canvas points with the origin top left (y down):
     /// background, then the image (cropped), its blur and pixelate areas, then the other objects.
+    /// With a lifted subject: background, the lift's background, the objects behind the subject, the subject,
+    /// the other objects (see `drawLifted`).
     /// `wallpaper` is the desktop picture for the Wallpaper background; without one it falls back to Dark.
     public static func draw(_ document: EditDocument, image: CGImage?, in context: CGContext, overlay: Overlay? = nil,
                             cropping: Bool = false, wallpaper: CGImage? = nil) {
@@ -60,27 +62,14 @@ public enum EditRenderer {
         context.saveGState()
         // Objects outside the crop stay in the document but are not drawn.
         context.clip(to: layout.content)
-        let size = document.imageSize
-        if let image {
-            // Remove background: the image and its blur and pixelate areas through the subject's mask.
-            context.saveGState()
-            if let cutout = document.cutout { clip(to: cutout, document: document, in: context) }
-            drawImage(image, in: CGRect(origin: .zero, size: size), context: context)
-            let pixelsPerPoint = CGFloat(image.width) / max(1, size.width)
-            for annotation in document.annotations where annotation.kind.isEffect && annotation.kind != .solid {
-                drawEffect(annotation, image: image, pixelsPerPoint: pixelsPerPoint, imageSize: size, in: context)
+        if let lift = document.lift {
+            drawLifted(lift, document: document, image: image, in: context, hiddenText: overlay?.hiddenText)
+        } else {
+            if let image { drawPixels(document, image: image, in: context) }
+            drawSolids(document, in: context)
+            for annotation in document.annotations where !annotation.kind.isEffect {
+                draw(annotation, in: context, hideText: overlay?.hiddenText == annotation.id)
             }
-            context.restoreGState()
-        }
-        // Solid boxes cover the effects too: they are the strongest way to hide.
-        for annotation in document.annotations where annotation.kind == .solid {
-            let rect = annotation.rect.intersection(CGRect(origin: .zero, size: size))
-            guard !rect.isNull else { continue }
-            context.setFillColor(annotation.color.cgColor())
-            context.fill(rect)
-        }
-        for annotation in document.annotations where !annotation.kind.isEffect {
-            draw(annotation, in: context, hideText: overlay?.hiddenText == annotation.id)
         }
         context.restoreGState()
         if let overlay {
@@ -105,6 +94,70 @@ public enum EditRenderer {
         context.scaleBy(x: sx, y: -sy)
         draw(document, image: original, in: context, wallpaper: wallpaper)
         return context.makeImage()
+    }
+
+    /// The original and its blur and pixelate areas, in image points.
+    static func drawPixels(_ document: EditDocument, image: CGImage, in context: CGContext) {
+        let size = document.imageSize
+        drawImage(image, in: CGRect(origin: .zero, size: size), context: context)
+        let pixelsPerPoint = CGFloat(image.width) / max(1, size.width)
+        for annotation in document.annotations where annotation.kind.isEffect && annotation.kind != .solid {
+            drawEffect(annotation, image: image, pixelsPerPoint: pixelsPerPoint, imageSize: size, in: context)
+        }
+    }
+
+    /// Solid boxes cover the effects too: they are the strongest way to hide.
+    static func drawSolids(_ document: EditDocument, in context: CGContext) {
+        let size = document.imageSize
+        for annotation in document.annotations where annotation.kind == .solid {
+            let rect = annotation.rect.intersection(CGRect(origin: .zero, size: size))
+            guard !rect.isNull else { continue }
+            context.setFillColor(annotation.color.cgColor())
+            context.fill(rect)
+        }
+    }
+
+    /// Lift to layer, in image points: the lift's background over the image's area, the objects behind the
+    /// subject, the subject, then the other objects. Blur, pixelate and solid boxes belong to the pixels, not
+    /// to the object order: they show wherever the screenshot shows, in the background and in the subject
+    /// alike (a solid box is never uncovered by the subject drawn over it).
+    static func drawLifted(_ lift: SubjectLift, document: EditDocument, image: CGImage?, in context: CGContext,
+                           hiddenText: UUID?) {
+        let area = CGRect(origin: .zero, size: document.imageSize)
+        switch lift.background {
+        case .original:
+            if let image { drawPixels(document, image: image, in: context) }
+            drawSolids(document, in: context)
+        case .blur:
+            if let image {
+                if let blurred = LiftBlur.image(document, image: image, points: lift.background.blurPoints) {
+                    drawImage(blurred, in: area, context: context)
+                } else {
+                    drawPixels(document, image: image, in: context)
+                }
+            }
+            drawSolids(document, in: context)
+        case .colour(let colour):
+            if let colour {
+                context.setFillColor(color(colour.hex))
+                context.fill(area)
+            }
+        }
+        let behind = document.behindCount
+        for annotation in document.annotations[..<behind] where !annotation.kind.isEffect {
+            draw(annotation, in: context, hideText: hiddenText == annotation.id)
+        }
+        if let image {
+            context.saveGState()
+            context.concatenate(lift.placement(scale: document.scale))
+            clip(to: lift.mask, document: document, in: context)
+            drawPixels(document, image: image, in: context)
+            drawSolids(document, in: context)
+            context.restoreGState()
+        }
+        for annotation in document.annotations[behind...] where !annotation.kind.isEffect {
+            draw(annotation, in: context, hideText: hiddenText == annotation.id)
+        }
     }
 
     /// Clips the flipped (top-left, image points) user space to a cutout mask; outside its bounds nothing shows.

@@ -116,8 +116,27 @@ private func syntheticMask() -> AlphaMask {
     }
 }
 
-@Suite struct CutoutSchemaTests {
-    @Test func version3MigratesToVersion4() throws {
+/// An opaque image: red (255, 51, 51) above row `split`, blue (51, 51, 255) from it down.
+private func twoTone(width: Int, height: Int, split: Int) -> CGImage {
+    let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.2, blue: 1, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    ctx.setFillColor(CGColor(srgbRed: 1, green: 0.2, blue: 0.2, alpha: 1))
+    // Core Graphics is y-up: the top rows are the highest.
+    ctx.fill(CGRect(x: 0, y: height - split, width: width, height: split))
+    return ctx.makeImage()!
+}
+
+private func rgba(_ bytes: [UInt8], width: Int, x: Int, y: Int) -> [UInt8] {
+    let i = (y * width + x) * 4
+    return Array(bytes[i..<i + 4])
+}
+
+private let red: [UInt8] = [255, 51, 51, 255], blue: [UInt8] = [51, 51, 255, 255], white: [UInt8] = [255, 255, 255, 255]
+
+@Suite struct LiftSchemaTests {
+    @Test func version3MigratesToVersion5WithoutALift() throws {
         let v3 = """
         {"schema":3,"imageWidth":400,"imageHeight":250,"scale":2,"crop":{"x":10,"y":20,"width":300,"height":200},
          "presentation":{"background":"light","padding":32},"dismissedRedactions":["a1b2c3d4e5f60718"],"annotations":[
@@ -125,50 +144,167 @@ private func syntheticMask() -> AlphaMask {
            "color":"#0B0B0B","width":"regular","arrowStyle":"straight","redactionID":"a1b2c3d4e5f60718","redactionLabel":"Email"}]}
         """
         let doc = try EditDocument.decode(Data(v3.utf8))
-        #expect(doc.schema == 4)
-        #expect(doc.cutout == nil)
+        #expect(doc.schema == 5)
+        #expect(doc.lift == nil)
         #expect(doc.dismissedRedactions == ["a1b2c3d4e5f60718"])
         #expect(doc.crop == PixelRect(x: 10, y: 20, width: 300, height: 200))
         #expect(doc.annotations.count == 1 && doc.annotations[0].kind == .solid && doc.annotations[0].redactionLabel == "Email")
-        let json = try #require(try JSONSerialization.jsonObject(with: try doc.encoded()) as? [String: Any])
-        #expect(json["schema"] as? Int == 4)
-        #expect(json["cutout"] == nil)
     }
 
-    @Test func version4RoundTripsTheMask() throws {
+    @Test func version4CutoutBecomesALiftOnNone() throws {
         let stored = try #require(CutoutMask(fullMask: syntheticMask()))
-        var doc = EditDocument(imageWidth: 20, imageHeight: 15, scale: 2)
-        #expect(doc.isUnedited)
-        doc.cutout = stored
+        let mask = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(stored))
+        let v4: [String: Any] = ["schema": 4, "imageWidth": 40, "imageHeight": 30, "scale": 1, "annotations": [],
+                                 "presentation": ["background": "none", "padding": 0], "dismissedRedactions": [], "cutout": mask]
+        let doc = try EditDocument.decode(try JSONSerialization.data(withJSONObject: v4))
+        #expect(doc.schema == 5)
+        let lift = try #require(doc.lift)
+        #expect(lift.mask == stored)
+        #expect(lift.background == .colour(nil))
+        #expect(lift.offset == .zero && lift.scale == 1 && lift.behindCount == 0)
         #expect(!doc.isUnedited)
-        let back = try EditDocument.decode(try doc.encoded())
-        #expect(back == doc)
-        #expect(back.cutout?.alphaMask == syntheticMask().cropped(to: stored.bounds))
+        // Saved as schema 5: a lift, no cutout.
+        let json = try #require(try JSONSerialization.jsonObject(with: try doc.encoded()) as? [String: Any])
+        #expect(json["schema"] as? Int == 5)
+        #expect(json["cutout"] == nil)
+        #expect(json["lift"] != nil)
     }
 
-    @MainActor
-    @Test func removeBackgroundIsOneUndoStep() throws {
-        let model = EditorModel(document: EditDocument(imageWidth: 20, imageHeight: 15, scale: 2))
+    @Test func version5RoundTripsEveryBackground() throws {
         let stored = try #require(CutoutMask(fullMask: syntheticMask()))
-        model.setCutout(stored)
-        #expect(model.document.cutout == stored)
-        model.undo()
-        #expect(model.document.cutout == nil)
-        model.redo()
-        #expect(model.document.cutout == stored)
+        for background in [LiftBackground.original, .blur(amount: 60), .colour(nil), .colour(.sand)] {
+            var doc = EditDocument(imageWidth: 20, imageHeight: 15, scale: 2)
+            #expect(doc.isUnedited)
+            doc.lift = SubjectLift(mask: stored, offset: CGPoint(x: 4, y: -2), scale: 1.5, background: background)
+            #expect(!doc.isUnedited)
+            let back = try EditDocument.decode(try doc.encoded())
+            #expect(back == doc)
+            #expect(back.lift?.mask.alphaMask == syntheticMask().cropped(to: stored.bounds))
+        }
     }
 
-    @Test func rendererDrawsThroughTheMask() throws {
+    @Test func valuesAreClamped() throws {
+        let stored = try #require(CutoutMask(fullMask: syntheticMask()))
+        var lift = SubjectLift(mask: stored, scale: 20, background: .blur(amount: 140), behindCount: -3)
+        #expect(lift.scale == 8 && lift.background == .blur(amount: 100) && lift.behindCount == 0)
+        lift.scale = 0.01
+        #expect(lift.scale == 0.1)
+        #expect(LiftBackground.blur(amount: 100).blurPoints == 40)
+        #expect(LiftColour.allCases.map(\.hex) == [0xFFFFFF, 0xEADBC8, 0xF2C1DD, 0x1C1C1E])
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1,
+                               annotations: [Annotation(kind: .arrow, start: .zero, end: CGPoint(x: 9, y: 9))])
+        doc.lift = SubjectLift(mask: stored, behindCount: 5)
+        #expect(doc.behindCount == 1)
+    }
+}
+
+@Suite struct LiftRenderTests {
+    /// A highlighter over the subject: behind it, the subject's pixel shows plain; in front, it is tinted.
+    @Test func annotationsBehindAndInFrontOfTheSubject() throws {
         var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
-        doc.cutout = try #require(CutoutMask(fullMask: syntheticMask()))
-        let out = try #require(EditRenderer.render(doc, original: solid(width: 40, height: 30)))
-        #expect(out.width == 40 && out.height == 30)
-        let px = pixels(out)
-        #expect(alpha(px, width: 40, x: 15, y: 10) == 255)   // the subject
-        #expect(alpha(px, width: 40, x: 2, y: 2) == 0)       // outside its bounds
-        #expect(alpha(px, width: 40, x: 30, y: 5) == 0)      // inside the bounds, not the subject
-        // JPEG has no alpha: a removed background gets the Light background there.
-        #expect(EditStorage.forOutput(doc, type: .jpeg).presentation.background == .light)
+        doc.annotations = [Annotation(kind: .highlighter, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 40, y: 30), color: .blue)]
+        let mask = try #require(CutoutMask(fullMask: syntheticMask()))
+        doc.lift = SubjectLift(mask: mask, background: .colour(.white), behindCount: 1)
+        var px = pixels(try #require(EditRenderer.render(doc, original: solid(width: 40, height: 30))))
+        #expect(rgba(px, width: 40, x: 15, y: 10) == red)        // the subject, over the highlighter
+        #expect(rgba(px, width: 40, x: 2, y: 2) != white)        // the highlighter on the white background
+        doc.lift?.behindCount = 0
+        px = pixels(try #require(EditRenderer.render(doc, original: solid(width: 40, height: 30))))
+        #expect(rgba(px, width: 40, x: 15, y: 10) != red)        // tinted: the highlighter is in front
+    }
+
+    @Test func noneIsTransparentAndColourMoves() throws {
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
+        let mask = try #require(CutoutMask(fullMask: syntheticMask()))
+        doc.lift = SubjectLift(mask: mask, offset: CGPoint(x: 0, y: 10), background: .colour(nil))
+        let px = pixels(try #require(EditRenderer.render(doc, original: twoTone(width: 40, height: 30, split: 10))))
+        #expect(alpha(px, width: 40, x: 2, y: 2) == 0)            // None: transparent
+        #expect(alpha(px, width: 40, x: 15, y: 7) == 0)           // the subject left its place
+        #expect(rgba(px, width: 40, x: 15, y: 17) == red)         // original row 7, moved down 10
+        #expect(rgba(px, width: 40, x: 15, y: 22) == blue)        // original row 12
+        // A PNG stays transparent; a JPEG gets Light.
         #expect(EditStorage.forOutput(doc, type: .png).presentation.background == .none)
+        #expect(EditStorage.forOutput(doc, type: .jpeg).presentation.background == .light)
+        doc.lift?.background = .colour(.ink)
+        #expect(EditStorage.forOutput(doc, type: .jpeg).presentation.background == .none)
+    }
+
+    /// With Blur (and Original) the subject stays where it was in the screenshot, whatever offset and scale say.
+    @Test func blurIgnoresOffsetAndScale() throws {
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
+        let mask = try #require(CutoutMask(fullMask: syntheticMask()))
+        doc.lift = SubjectLift(mask: mask, offset: CGPoint(x: 0, y: 10), scale: 3, background: .blur(amount: 100))
+        let original = twoTone(width: 40, height: 30, split: 10)
+        let px = pixels(try #require(EditRenderer.render(doc, original: original)))
+        #expect(rgba(px, width: 40, x: 15, y: 7) == red)          // sharp, in place
+        #expect(rgba(px, width: 40, x: 15, y: 12) == blue)
+        #expect(rgba(px, width: 40, x: 2, y: 2) != red)           // the blurred background mixes the two
+        #expect(alpha(px, width: 40, x: 2, y: 2) == 255)
+        doc.lift?.background = .original
+        let plain = pixels(try #require(EditRenderer.render(doc, original: original)))
+        #expect(plain == pixels(try #require(EditRenderer.render(EditDocument(imageWidth: 40, imageHeight: 30, scale: 1), original: original))))
+        #expect(doc.lift?.offset == CGPoint(x: 0, y: 10) && doc.lift?.scale == 3)   // kept for Colour
+    }
+
+    @Test func deletingAndArrangingKeepTheSides() throws {
+        let mask = try #require(CutoutMask(fullMask: syntheticMask()))
+        let a = Annotation(kind: .arrow, start: .zero, end: CGPoint(x: 9, y: 9))
+        let b = Annotation(kind: .line, start: .zero, end: CGPoint(x: 9, y: 9))
+        let c = Annotation(kind: .rectangle, start: .zero, end: CGPoint(x: 9, y: 9))
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1, annotations: [a, b, c])
+        doc.lift = SubjectLift(mask: mask, behindCount: 2)   // a and b behind, c in front
+        doc.arrange([a.id], .front)
+        #expect(doc.annotations.map(\.id) == [b.id, c.id, a.id] && doc.behindCount == 1)
+        doc.arrange([c.id], .back)
+        #expect(doc.annotations.map(\.id) == [c.id, b.id, a.id] && doc.behindCount == 2)
+        doc.delete([c.id])
+        #expect(doc.annotations.map(\.id) == [b.id, a.id] && doc.behindCount == 1)
+    }
+}
+
+@MainActor
+@Suite struct LiftModelTests {
+    private func model() throws -> (EditorModel, SubjectLift) {
+        var doc = EditDocument(imageWidth: 40, imageHeight: 30, scale: 1)
+        doc.annotations = [Annotation(kind: .arrow, start: .zero, end: CGPoint(x: 9, y: 9))]
+        return (EditorModel(document: doc), SubjectLift(mask: try #require(CutoutMask(fullMask: syntheticMask()))))
+    }
+
+    /// Each call is one undo step: undo brings back the document before it, redo the one after.
+    private func expectOneStep(_ model: EditorModel, _ body: () -> Void) {
+        let before = model.document
+        body()
+        let after = model.document
+        #expect(after != before)
+        model.undo()
+        #expect(model.document == before)
+        model.redo()
+        #expect(model.document == after)
+    }
+
+    @Test func everyCallIsOneUndoStep() throws {
+        let (model, lift) = try model()
+        expectOneStep(model) { model.setLift(lift) }
+        expectOneStep(model) { model.moveLift(by: CGVector(dx: 5, dy: -3)) }
+        #expect(model.document.lift?.offset == CGPoint(x: 5, y: -3))
+        expectOneStep(model) { model.scaleLift(to: 2) }
+        expectOneStep(model) { model.setBehindCount(1) }
+        expectOneStep(model) { model.setLiftBackground(.blur(amount: 30)) }
+        expectOneStep(model) { model.removeLift() }
+        #expect(model.document.lift == nil)
+    }
+
+    @Test func movingNeedsAColourBackground() throws {
+        let (model, lift) = try model()
+        model.setLift(SubjectLift(mask: lift.mask, background: .original))
+        let steps = model.document
+        model.moveLift(by: CGVector(dx: 5, dy: 5))
+        model.scaleLift(to: 2)
+        #expect(model.document == steps)
+        model.setLiftBackground(.colour(.blush))
+        model.scaleLift(to: 100)
+        #expect(model.document.lift?.scale == 8)
+        model.setBehindCount(9)
+        #expect(model.document.lift?.behindCount == 1)
     }
 }

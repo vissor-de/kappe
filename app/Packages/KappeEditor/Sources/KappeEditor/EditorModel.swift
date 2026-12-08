@@ -425,9 +425,44 @@ public final class EditorModel {
 
     // MARK: Cut out
 
-    /// Remove background: the image is drawn through `mask` (nil puts the background back), one undo step.
-    public func setCutout(_ mask: CutoutMask?) {
-        change { $0.cutout = mask }
+    /// Lift to layer: the subject becomes its own layer (replacing any lifted before), one undo step.
+    public func setLift(_ lift: SubjectLift) {
+        change { $0.lift = lift }
+    }
+
+    /// The lifted subject's background, one undo step. Offset and scale are kept when it changes to Original
+    /// or Blur, which ignore them, so switching back to Colour puts the subject where it was.
+    public func setLiftBackground(_ background: LiftBackground) {
+        change { $0.lift?.background = background }
+    }
+
+    /// Moves the subject by `delta` image points, one undo step. Only with a Colour background.
+    public func moveLift(by delta: CGVector) {
+        change { doc in
+            guard let lift = doc.lift, lift.background.allowsMoving else { return }
+            doc.lift?.offset = CGPoint(x: lift.offset.x + delta.dx, y: lift.offset.y + delta.dy)
+        }
+    }
+
+    /// Resizes the subject around its centre (clamped to 0.1…8), one undo step. Only with a Colour background.
+    public func scaleLift(to scale: Double) {
+        change { doc in
+            guard let lift = doc.lift, lift.background.allowsMoving else { return }
+            doc.lift?.scale = scale
+        }
+    }
+
+    /// How many objects, from the bottom, are drawn behind the subject (kept within the objects), one undo step.
+    public func setBehindCount(_ count: Int) {
+        change { doc in
+            guard doc.lift != nil else { return }
+            doc.lift?.behindCount = min(max(0, count), doc.annotations.count)
+        }
+    }
+
+    /// Puts the subject back into the screenshot, one undo step.
+    public func removeLift() {
+        change { $0.lift = nil }
     }
 
     /// Replaces the whole document (revert), as one undo step.

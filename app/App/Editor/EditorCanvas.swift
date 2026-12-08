@@ -595,8 +595,8 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             session.share(from: self, at: NSRect(origin: self.convert(event.locationInWindow, from: nil), size: .zero))
         })
         menu.addItem(.separator())
-        if model.document.cutout != nil {
-            menu.addItem(ClosureMenuItem("Restore Background") { [model] in model.setCutout(nil) })
+        if model.document.lift != nil {
+            menu.addItem(ClosureMenuItem("Restore Background") { [model] in model.removeLift() })
         }
         let revert = ClosureMenuItem("Revert to Original") { session.revertToOriginal() }
         revert.isEnabled = session.canRevert
@@ -624,9 +624,9 @@ final class EditorCanvasView: NSView, NSTextViewDelegate {
             item.isEnabled = has
             menu.addItem(item)
         }
-        if model.document.cutout != nil {
+        if model.document.lift != nil {
             menu.addItem(.separator())
-            menu.addItem(ClosureMenuItem("Restore Background") { [model] in model.setCutout(nil) })
+            menu.addItem(ClosureMenuItem("Restore Background") { [model] in model.removeLift() })
         }
         return menu
     }

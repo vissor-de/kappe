@@ -110,8 +110,8 @@ public struct AlphaMask: Equatable, Sendable {
     }
 }
 
-/// Remove background, stored in the edit JSON (schema 4): the subject's mask over the original. Nothing
-/// of the original is changed; the renderer draws the image (and its blur and pixelate areas) through it.
+/// The subject's mask over the original (schema 4 stored it as `cutout`, schema 5 inside `SubjectLift`). Nothing
+/// of the original is changed; the renderer draws the subject through it.
 public struct CutoutMask: Codable, Equatable, Sendable {
     /// Where the mask sits, in the original's pixels.
     public var bounds: PixelRect
@@ -130,6 +130,161 @@ public struct CutoutMask: Codable, Equatable, Sendable {
     }
 
     public var alphaMask: AlphaMask? { AlphaMask(pngData: mask) }
+}
+
+/// The colours of the lifted subject's Colour background (Cutout-colour-light.png), in order after None.
+public enum LiftColour: String, Codable, Sendable, CaseIterable {
+    case white, sand, blush, ink
+
+    public var hex: UInt32 {
+        switch self {
+        case .white: 0xFFFFFF
+        case .sand: 0xEADBC8
+        case .blush: 0xF2C1DD
+        case .ink: 0x1C1C1E
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .white: "White"
+        case .sand: "Sand"
+        case .blush: "Blush"
+        case .ink: "Ink"
+        }
+    }
+}
+
+/// What shows behind a lifted subject, where the screenshot was.
+public enum LiftBackground: Equatable, Sendable, Codable {
+    /// The screenshot as it is (with its blur and pixelate objects).
+    case original
+    /// The same, blurred: `amount` 0…100, where 100 is a 40 point Gaussian blur.
+    case blur(amount: Double)
+    /// A solid colour; nil is None (transparent).
+    case colour(LiftColour?)
+
+    public static let amountRange: ClosedRange<Double> = 0...100
+    /// The blur (Gaussian sigma) at amount 100, in image points.
+    public static let maxBlur: Double = 40
+
+    /// The subject can only leave its place when nothing of the screenshot shows behind it: Kappe cannot
+    /// fill the hole it would leave.
+    public var allowsMoving: Bool {
+        if case .colour = self { return true }
+        return false
+    }
+
+    /// The same background with its amount kept in range.
+    public var clamped: LiftBackground {
+        if case .blur(let amount) = self { return .blur(amount: min(max(amount, Self.amountRange.lowerBound), Self.amountRange.upperBound)) }
+        return self
+    }
+
+    /// The blur in image points (0 for the others).
+    public var blurPoints: Double {
+        if case .blur(let amount) = self { return clampedAmount(amount) / 100 * Self.maxBlur }
+        return 0
+    }
+
+    private func clampedAmount(_ a: Double) -> Double { min(max(a, Self.amountRange.lowerBound), Self.amountRange.upperBound) }
+
+    // JSON: {"kind":"original"}, {"kind":"blur","amount":60}, {"kind":"colour","colour":"sand"} (no colour: None).
+    private enum CodingKeys: String, CodingKey { case kind, amount, colour }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "original": self = .original
+        case "blur": self = LiftBackground.blur(amount: try c.decode(Double.self, forKey: .amount)).clamped
+        case "colour": self = .colour(try c.decodeIfPresent(LiftColour.self, forKey: .colour))
+        case let other:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "Unknown lift background \(other)")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .original:
+            try c.encode("original", forKey: .kind)
+        case .blur(let amount):
+            try c.encode("blur", forKey: .kind)
+            try c.encode(amount, forKey: .amount)
+        case .colour(let colour):
+            try c.encode("colour", forKey: .kind)
+            try c.encodeIfPresent(colour, forKey: .colour)
+        }
+    }
+}
+
+/// Lift to layer (schema 5): the subject under `mask` drawn as its own layer above the screenshot, with
+/// `background` where it was. Nothing of the original is changed.
+public struct SubjectLift: Codable, Equatable, Sendable {
+    public static let scaleRange: ClosedRange<Double> = 0.1...8
+
+    /// The subject at the original's size.
+    public var mask: CutoutMask
+    /// How far the subject moved, in image points. Used only with a Colour background.
+    public var offset: CGPoint
+    /// Uniform, around the centre of the mask's bounds. Used only with a Colour background.
+    public var scale: Double {
+        didSet { scale = Self.clampScale(scale) }
+    }
+    public var background: LiftBackground {
+        didSet { background = background.clamped }
+    }
+    /// How many annotations, from the bottom of the document's `annotations`, are drawn behind the subject.
+    /// The document keeps it within its annotation count (see `EditDocument.behindCount`).
+    public var behindCount: Int {
+        didSet { behindCount = max(0, behindCount) }
+    }
+
+    public init(mask: CutoutMask, offset: CGPoint = .zero, scale: Double = 1, background: LiftBackground = .colour(nil),
+                behindCount: Int = 0) {
+        self.mask = mask
+        self.offset = offset
+        self.scale = Self.clampScale(scale)
+        self.background = background.clamped
+        self.behindCount = max(0, behindCount)
+    }
+
+    static func clampScale(_ s: Double) -> Double {
+        guard s.isFinite else { return 1 }
+        return min(max(s, scaleRange.lowerBound), scaleRange.upperBound)
+    }
+
+    private enum CodingKeys: String, CodingKey { case mask, offset, scale, background, behindCount }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(mask: try c.decode(CutoutMask.self, forKey: .mask),
+                  offset: try c.decodeIfPresent(CGPoint.self, forKey: .offset) ?? .zero,
+                  scale: try c.decodeIfPresent(Double.self, forKey: .scale) ?? 1,
+                  background: try c.decodeIfPresent(LiftBackground.self, forKey: .background) ?? .colour(nil),
+                  behindCount: try c.decodeIfPresent(Int.self, forKey: .behindCount) ?? 0)
+    }
+
+    /// The mask's bounds in image points.
+    public func bounds(scale pixelsPerPoint: Double) -> CGRect {
+        let s = pixelsPerPoint > 0 ? CGFloat(pixelsPerPoint) : 1
+        let b = mask.bounds
+        return CGRect(x: CGFloat(b.x) / s, y: CGFloat(b.y) / s, width: CGFloat(b.width) / s, height: CGFloat(b.height) / s)
+    }
+
+    /// Where the subject is drawn, as a transform of image points: moved by `offset` and scaled around the
+    /// centre of its bounds. Identity with Original and Blur, which keep it in place (the stored values stay).
+    public func placement(scale pixelsPerPoint: Double) -> CGAffineTransform {
+        guard background.allowsMoving else { return .identity }
+        let c = CGPoint(x: bounds(scale: pixelsPerPoint).midX, y: bounds(scale: pixelsPerPoint).midY)
+        let s = CGFloat(scale)
+        return CGAffineTransform(translationX: c.x + offset.x, y: c.y + offset.y).scaledBy(x: s, y: s).translatedBy(x: -c.x, y: -c.y)
+    }
+
+    /// The subject's bounds where it is drawn, in image points.
+    public func placedBounds(scale pixelsPerPoint: Double) -> CGRect {
+        bounds(scale: pixelsPerPoint).applying(placement(scale: pixelsPerPoint))
+    }
 }
 
 /// The cut-out image: Copy cut-out and Save as capture.

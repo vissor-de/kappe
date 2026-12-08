@@ -283,14 +283,14 @@ final class CutoutSession {
         }
     }
 
-    /// Remove background: the selection's mask becomes the edit's cutout (one undo step), back to Select.
+    /// Remove background: the selection is lifted to its own layer on background None (one undo step), back to Select.
     func removeBackground() {
         guard let mask = selectionMask, let cutout = CutoutMask(fullMask: mask) else {
             Self.log.notice("Cut out: Remove background without a subject selected")
             CaptureToast.shared.info("Nothing to cut out", detail: "Click a subject first.")
             return
         }
-        model.setCutout(cutout)
+        model.setLift(SubjectLift(mask: cutout, background: .colour(nil)))
         model.tool = .select
     }
 }

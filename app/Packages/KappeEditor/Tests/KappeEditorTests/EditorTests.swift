@@ -42,7 +42,7 @@ private func sampleDocument(scale: Double = 2) -> EditDocument {
         #expect(back == doc)
         let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["schema"] as? Int == EditDocument.currentSchema)
-        #expect(EditDocument.currentSchema == 4)
+        #expect(EditDocument.currentSchema == 5)
         let first = try #require((json["annotations"] as? [[String: Any]])?.first)
         #expect(first["kind"] as? String == "arrow")
         #expect(first["color"] as? String == "#F43F72")
